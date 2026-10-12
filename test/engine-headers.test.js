@@ -1,0 +1,73 @@
+// Compile transpiled output against the real TBCE headers with the engine's
+// own m68k-elf-gcc. Skipped when engine-src/ is not present (proprietary,
+// gitignored). TBCE_Globals.h is generated per project, so it is stubbed.
+const test = require("node:test");
+const assert = require("node:assert");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { transpile } = require("../src/transpile");
+
+const root = path.join(__dirname, "..");
+const app = path.join(root, "engine-src/appData");
+const gcc = path.join(root, "engine-src/buildTools/linux-x64/mde/bin/m68k-elf-gcc");
+const skip = !(fs.existsSync(app) && fs.existsSync(gcc)) && "needs engine-src/";
+
+function setup(globals) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "luamd-eng-"));
+  const tree = path.join(dir, "tree");
+  fs.cpSync(path.join(app, "engine"), tree, { recursive: true });
+  fs.cpSync(path.join(app, "mde/engine"), tree, { recursive: true });
+  fs.mkdirSync(path.join(dir, "inc"));
+  fs.symlinkSync(tree, path.join(dir, "inc/TBCE"));
+  fs.mkdirSync(path.join(dir, "stub"));
+  fs.writeFileSync(
+    path.join(dir, "stub/TBCE_Globals.h"),
+    `typedef struct { int dummy; } TBCE_EngineFields;\n${globals}\n`
+  );
+  return dir;
+}
+
+function compileLua(dir, lua) {
+  const r = transpile(lua);
+  assert.deepStrictEqual(r.diagnostics, []);
+  const file = path.join(dir, "t.c");
+  fs.writeFileSync(
+    file,
+    `#include "TBCE/TBCE_Inc.h"\nIMPORT_TBCE();\nvoid f(void) {\n${r.lines.join("\n")}\n}\n`
+  );
+  const args = [
+    "-fsyntax-only",
+    "-Werror=implicit-function-declaration",
+    `-I${dir}/stub`, `-I${dir}/inc`, `-I${dir}/tree`, `-I${dir}/tree/hal`,
+    `-I${dir}/tree/core`, `-I${dir}/tree/modules`, `-I${app}/mde/sdk/inc`,
+    file,
+  ];
+  return spawnSync(gcc, args, { encoding: "utf8" });
+}
+
+const lua = `
+camera.set_position(10, -4)
+camera.set_offset(1, 2)
+camera.set_deadzone(0, 0, 32, 16)
+camera.set_bounds(0, 0, 320, 224)
+camera.set_lerp(4)
+camera.shake(true, false, 3)
+camera.stop_shake()
+camera.stop_follow()
+camera.reset()
+log(5)`;
+
+test("bindings compile against real headers", { skip }, () => {
+  const dir = setup("#define TBCE_NEEDS_CAMERA 1");
+  const r = compileLua(dir, lua);
+  assert.strictEqual(r.status, 0, r.stderr);
+});
+
+test("camera bindings fail loudly without TBCE_NEEDS_CAMERA", { skip }, () => {
+  const dir = setup("");
+  const r = compileLua(dir, "camera.reset()");
+  assert.notStrictEqual(r.status, 0);
+  assert.match(r.stderr, /camera\.reset\(\) needs TBCE_NEEDS_CAMERA/);
+});

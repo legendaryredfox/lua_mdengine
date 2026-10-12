@@ -86,3 +86,29 @@ test("errors: no partial output", () => {
   const r = transpile("local a = 1\nlocal b = 1.5");
   assert.deepStrictEqual(r.lines, []);
 });
+
+test("camera bindings", () => {
+  assert.deepStrictEqual(ok("camera.set_position(10, -4)\ncamera.shake(true, false, 3)\ncamera.stop_shake()"), [
+    "#ifndef TBCE_NEEDS_CAMERA",
+    '#error "camera.set_position() needs TBCE_NEEDS_CAMERA; enable that engine feature in the project"',
+    "#endif",
+    "TBCE_CameraSetPosition(10, -4);",
+    "#ifndef TBCE_NEEDS_CAMERA",
+    '#error "camera.shake() needs TBCE_NEEDS_CAMERA; enable that engine feature in the project"',
+    "#endif",
+    "TBCE_CameraShake(1, 0, 3);",
+    "#ifndef TBCE_NEEDS_CAMERA",
+    '#error "camera.stop_shake() needs TBCE_NEEDS_CAMERA; enable that engine feature in the project"',
+    "#endif",
+    "TBCE_CameraStopShake();",
+  ]);
+});
+test("camera bindings reject wrong types", () => {
+  fails("camera.shake(1, 0, 3)", /argument 1 must be bool/);
+  fails("camera.stop_shake(1)", /takes 0 argument/);
+});
+
+test("negative literal folding and range", () => {
+  assert.deepStrictEqual(ok("local a = -32768"), ["s16 a_1 = -32768;"]);
+  fails("local a = -32769", /16 bits/);
+});

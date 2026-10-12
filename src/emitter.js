@@ -142,7 +142,15 @@ class Emitter {
 
   callStatement(s) {
     const r = this.call(s.expression);
-    if (r) this.out(`${r.code};`);
+    if (!r) return;
+    // Engine module compiled out unless the project enables it: fail the C
+    // build with a clear message instead of an implicit declaration error.
+    if (r.requires) {
+      this.out(`#ifndef ${r.requires}`);
+      this.out(`#error "${r.name}() needs ${r.requires}; enable that engine feature in the project"`);
+      this.out("#endif");
+    }
+    this.out(`${r.code};`);
   }
 
   cond(node) {
@@ -266,6 +274,15 @@ class Emitter {
   }
 
   unary(e) {
+    // Fold negative literals so -32768 is accepted and output stays readable.
+    if (e.operator === "-" && e.argument.type === "NumericLiteral" && Number.isInteger(e.argument.value)) {
+      const v = -e.argument.value;
+      if (v < INT_MIN || v > INT_MAX) {
+        this.error(e, `integer -${e.argument.raw} does not fit in 16 bits (${INT_MIN}..${INT_MAX})`);
+        return bad();
+      }
+      return { code: String(v), type: "int" };
+    }
     const a = this.expr(e.argument);
     if (!a.type) return a;
     switch (e.operator) {
@@ -370,7 +387,7 @@ class Emitter {
     const code = binding.format
       ? binding.format.replace(/\$(\d+)/g, (_, n) => args[n - 1])
       : `${binding.c}(${args.join(", ")})`;
-    return { code, type: binding.returns };
+    return { code, type: binding.returns, requires: binding.requires, name };
   }
 }
 

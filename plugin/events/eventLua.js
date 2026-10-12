@@ -2119,7 +2119,13 @@ var require_emitter = __commonJS({
       }
       callStatement(s) {
         const r = this.call(s.expression);
-        if (r) this.out(`${r.code};`);
+        if (!r) return;
+        if (r.requires) {
+          this.out(`#ifndef ${r.requires}`);
+          this.out(`#error "${r.name}() needs ${r.requires}; enable that engine feature in the project"`);
+          this.out("#endif");
+        }
+        this.out(`${r.code};`);
       }
       cond(node) {
         const { code, type } = this.expr(node);
@@ -2231,6 +2237,14 @@ var require_emitter = __commonJS({
         }
       }
       unary(e) {
+        if (e.operator === "-" && e.argument.type === "NumericLiteral" && Number.isInteger(e.argument.value)) {
+          const v = -e.argument.value;
+          if (v < INT_MIN || v > INT_MAX) {
+            this.error(e, `integer -${e.argument.raw} does not fit in 16 bits (${INT_MIN}..${INT_MAX})`);
+            return bad();
+          }
+          return { code: String(v), type: "int" };
+        }
         const a = this.expr(e.argument);
         if (!a.type) return a;
         switch (e.operator) {
@@ -2326,7 +2340,7 @@ var require_emitter = __commonJS({
         });
         if (args.some((a) => a === null)) return null;
         const code = binding.format ? binding.format.replace(/\$(\d+)/g, (_, n) => args[n - 1]) : `${binding.c}(${args.join(", ")})`;
-        return { code, type: binding.returns };
+        return { code, type: binding.returns, requires: binding.requires, name: name2 };
       }
     };
     function bad() {
@@ -2348,13 +2362,27 @@ var require_emitter = __commonJS({
 // src/bindings.js
 var require_bindings = __commonJS({
   "src/bindings.js"(exports2, module2) {
+    var call = (c, params, returns = "void", requires) => ({ c, params, returns, requires });
+    var CAM = "TBCE_NEEDS_CAMERA";
     var bindings = {
       // TBCE_LogParam(fmt, value) is used by the engine HAL (TBCE_Hal.c).
       log: {
         format: 'TBCE_LogParam("%d", $1)',
         params: ["int"],
         returns: "void"
-      }
+      },
+      // Camera: non-blocking calls, signatures from appData/engine/modules/TBCE_Camera.h.
+      // The whole header sits behind #ifdef TBCE_NEEDS_CAMERA, so each entry requires it.
+      "camera.set_position": call("TBCE_CameraSetPosition", ["int", "int"], "void", CAM),
+      "camera.set_offset": call("TBCE_CameraSetOffset", ["int", "int"], "void", CAM),
+      "camera.set_deadzone": call("TBCE_CameraSetDeadzone", ["int", "int", "int", "int"], "void", CAM),
+      "camera.set_bounds": call("TBCE_CameraSetBounds", ["int", "int", "int", "int"], "void", CAM),
+      "camera.set_lerp": call("TBCE_CameraSetLerp", ["int"], "void", CAM),
+      "camera.stop_follow": call("TBCE_CameraStopFollow", [], "void", CAM),
+      "camera.reset": call("TBCE_CameraReset", [], "void", CAM),
+      // Starts a shake that runs until stopped; no timed variant (needs suspension).
+      "camera.shake": call("TBCE_CameraShake", ["bool", "bool", "int"], "void", CAM),
+      "camera.stop_shake": call("TBCE_CameraStopShake", [], "void", CAM)
     };
     module2.exports = { bindings };
   }

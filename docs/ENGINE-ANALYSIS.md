@@ -55,6 +55,11 @@ Low level emission (from `eventInlineC.js`, the sample plugin): `cmnt`, `startLi
 
 High level (examples): `wait`, `lit`, `emitDurationFrames`, `ifInput`, `ifVariableBitwiseValue`, `actorSetPositionToScriptValues`, `variableMath`, `variableInc`, `variableDec`, `variableSetToScriptValue`, `variableEvaluateExpression`, `tweenStart/Stop/Pause/Resume`, `threadStart`, `threadTerminate`, `timerScriptSet`, `windowEnable`, `fillTileRect`, `dataSaveLoad`, `textLoadFont`, `unlockAchievement`, `vdpTileSetup`.
 
+### C module guards (verified)
+
+- `modules/TBCE_Camera.h` wraps its whole API in `#ifdef TBCE_NEEDS_CAMERA`. The macro is project generated (`TBCE_Globals.h`, included by `TBCE.h`, is not part of the engine sources). Other modules likely have similar `TBCE_NEEDS_*` guards: check before binding.
+- Camera calls take plain `s16`/`u8`/`bool` args and need no actor pointer: `TBCE_CameraSetPosition(s16,s16)`, `TBCE_CameraShake(bool,bool,u8)` (runs until `TBCE_CameraStopShake()`), and others. Stock events add frame timing via opaque helpers (`cameraShakeScriptValue`).
+
 ## Plugins
 
 Plugin types (`plugin.json` `type`): `eventsPlugin` (verified, sample), plus engine, language, template, theme (strings: `FIELD_ENGINE_PLUGIN`, `FIELD_LANGUAGE_PLUGIN`, `FIELD_TEMPLATE_PLUGIN`, `FIELD_THEME_PLUGIN_DESC`). Verified for names, inferred for behavior.

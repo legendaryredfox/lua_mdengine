@@ -51,11 +51,13 @@ Unsupported syntax must produce a clear compile warning with line numbers, never
 - `for` uses an `s32` counter and a fresh `s16` copy of the loop variable per iteration (Lua semantics, no wrap at 32767).
 - Any error diagnostic means no C is emitted at all, only warnings.
 - Not yet: floats/fixed point, strings, tables, functions, `repeat`, `goto`, multiple assignment, `return`, engine variables, async calls.
-- Bindings: only `log(n)` so far (maps to `TBCE_LogParam`, seen in `TBCE_Hal.c`). Add entries in `src/bindings.js` only after seeing the C side.
+- Bindings (`src/bindings.js`): `log(n)` (`TBCE_LogParam`) and non-blocking `camera.*` (`set_position`, `set_offset`, `set_deadzone`, `set_bounds`, `set_lerp`, `shake`, `stop_shake`, `stop_follow`, `reset`). Signatures taken from `appData/engine/modules/TBCE_Camera.h`. Add entries only after seeing the C side.
+- A binding may set `requires: "<MACRO>"`. The emitter then writes `#ifndef MACRO` / `#error` so a project without that engine module fails with a clear message, not an implicit declaration error. Camera needs `TBCE_NEEDS_CAMERA`.
+- `test/engine-headers.test.js` compiles transpiled calls against the real TBCE headers with the engine's `m68k-elf-gcc` (skipped without `engine-src/`; `TBCE_Globals.h` is stubbed because it is generated per project).
 
 ## Next
 
 1. Milestone 2 still open: build a project with the plugin, read generated C. Needed to learn engine variable access (`TBCE_Variables[]`, index mapping by helpers) and where the inline statements land (callback body vs file scope).
-2. Bindings from stock events (actor, camera, scene).
+2. More bindings (actor needs a `TBCE_Actor*` story; scene change; timed camera calls need suspension). Open: how a project gets `TBCE_NEEDS_CAMERA` defined (probably set when a stock camera event is used; unverified).
 3. Engine variable read/write.
 4. Suspension (milestone 6).
