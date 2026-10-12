@@ -1,0 +1,393 @@
+// Lua AST (typed subset) to C lines.
+// Types: "int" (s16) and "bool". Lua treats 0 as true, so conditions and
+// and/or/not operands must be bool: anything else is a compile error.
+
+const INT_MIN = -32768;
+const INT_MAX = 32767;
+const CTYPE = { int: "s16", bool: "bool" };
+
+const ARITH = { "+": "+", "-": "-", "*": "*" };
+const COMPARE = { "<": "<", "<=": "<=", ">": ">", ">=": ">=", "==": "==", "~=": "!=" };
+const BITWISE = { "&": "&", "|": "|", "~": "^", "<<": "<<", ">>": ">>" };
+
+class Emitter {
+  constructor(bindings) {
+    this.bindings = bindings;
+    this.diagnostics = [];
+    this.lines = [];
+    this.depth = 0;
+    this.scopes = [];
+    this.uid = 0;
+  }
+
+  // -- diagnostics --------------------------------------------------------
+
+  error(node, message) {
+    this.diagnostics.push({
+      severity: "error",
+      line: node && node.loc ? node.loc.start.line : 0,
+      message,
+    });
+  }
+
+  warn(node, message) {
+    this.diagnostics.push({
+      severity: "warning",
+      line: node && node.loc ? node.loc.start.line : 0,
+      message,
+    });
+  }
+
+  // -- output -------------------------------------------------------------
+
+  out(text) {
+    this.lines.push("  ".repeat(this.depth) + text);
+  }
+
+  block(fn) {
+    this.out("{");
+    this.depth++;
+    this.scopes.push(new Map());
+    fn();
+    this.scopes.pop();
+    this.depth--;
+    this.out("}");
+  }
+
+  // -- scopes -------------------------------------------------------------
+
+  declare(node, name, type) {
+    const cname = `${name}_${++this.uid}`;
+    this.scopes[this.scopes.length - 1].set(name, { cname, type });
+    return cname;
+  }
+
+  lookup(name) {
+    for (let i = this.scopes.length - 1; i >= 0; i--) {
+      const v = this.scopes[i].get(name);
+      if (v) return v;
+    }
+    return null;
+  }
+
+  // -- entry --------------------------------------------------------------
+
+  run(chunk) {
+    this.scopes.push(new Map());
+    this.statements(chunk.body);
+    this.scopes.pop();
+    return { lines: this.lines, diagnostics: this.diagnostics };
+  }
+
+  statements(list) {
+    for (const s of list) this.statement(s);
+  }
+
+  // -- statements ---------------------------------------------------------
+
+  statement(s) {
+    switch (s.type) {
+      case "LocalStatement":
+        return this.localStatement(s);
+      case "AssignmentStatement":
+        return this.assignment(s);
+      case "CallStatement":
+        return this.callStatement(s);
+      case "IfStatement":
+        return this.ifStatement(s);
+      case "WhileStatement":
+        return this.whileStatement(s);
+      case "ForNumericStatement":
+        return this.forNumeric(s);
+      case "DoStatement":
+        return this.block(() => this.statements(s.body));
+      case "BreakStatement":
+        return this.out("break;");
+      default:
+        this.error(s, `unsupported statement: ${s.type}`);
+    }
+  }
+
+  localStatement(s) {
+    if (s.variables.length !== s.init.length) {
+      return this.error(s, "local needs exactly one initial value per variable");
+    }
+    // Evaluate all initializers before declaring (Lua scoping).
+    const inits = s.init.map((e) => this.expr(e));
+    s.variables.forEach((v, i) => {
+      const { code, type } = inits[i];
+      if (!type) return;
+      const cname = this.declare(v, v.name, type);
+      this.out(`${CTYPE[type]} ${cname} = ${code};`);
+    });
+  }
+
+  assignment(s) {
+    if (s.variables.length !== 1 || s.init.length !== 1) {
+      return this.error(s, "multiple assignment is not supported");
+    }
+    const target = s.variables[0];
+    if (target.type !== "Identifier") {
+      return this.error(s, "can only assign to a local variable");
+    }
+    const v = this.lookup(target.name);
+    if (!v) return this.error(target, `unknown variable '${target.name}' (declare with local)`);
+    const { code, type } = this.expr(s.init[0]);
+    if (!type) return;
+    if (type !== v.type) {
+      return this.error(s, `type mismatch: '${target.name}' is ${v.type}, value is ${type}`);
+    }
+    this.out(`${v.cname} = ${code};`);
+  }
+
+  callStatement(s) {
+    const r = this.call(s.expression);
+    if (r) this.out(`${r.code};`);
+  }
+
+  cond(node) {
+    const { code, type } = this.expr(node);
+    if (type && type !== "bool") {
+      this.error(
+        node,
+        "condition must be boolean (Lua treats 0 as true); compare explicitly, e.g. x ~= 0"
+      );
+      return null;
+    }
+    return code;
+  }
+
+  ifStatement(s) {
+    s.clauses.forEach((clause, i) => {
+      if (clause.type === "ElseClause") {
+        this.out("else {");
+      } else {
+        const c = this.cond(clause.condition) || "0";
+        this.out(`${i === 0 ? "if" : "else if"} (${c}) {`);
+      }
+      this.depth++;
+      this.scopes.push(new Map());
+      this.statements(clause.body);
+      this.scopes.pop();
+      this.depth--;
+      this.out("}");
+    });
+  }
+
+  whileStatement(s) {
+    const c = this.cond(s.condition) || "0";
+    this.out(`while (${c}) {`);
+    this.depth++;
+    this.scopes.push(new Map());
+    this.statements(s.body);
+    this.scopes.pop();
+    this.depth--;
+    this.out("}");
+  }
+
+  forNumeric(s) {
+    const start = this.expr(s.start);
+    const limit = this.expr(s.end);
+    for (const [e, r] of [[s.start, start], [s.end, limit]]) {
+      if (r.type && r.type !== "int") this.error(e, "for bounds must be integers");
+    }
+    let step = 1;
+    if (s.step) {
+      if (s.step.type === "NumericLiteral") step = s.step.value;
+      else if (
+        s.step.type === "UnaryExpression" &&
+        s.step.operator === "-" &&
+        s.step.argument.type === "NumericLiteral"
+      ) step = -s.step.argument.value;
+      else this.error(s.step, "for step must be an integer literal");
+      if (step === 0 || !Number.isInteger(step)) this.error(s.step, "for step must be a non-zero integer");
+    }
+    if (!start.type || !limit.type) return;
+    const n = ++this.uid;
+    const cmp = step > 0 ? "<=" : ">=";
+    // s32 counter so a limit of 32767 cannot wrap.
+    this.out(
+      `for (s32 i${n} = ${start.code}, lim${n} = ${limit.code}; i${n} ${cmp} lim${n}; i${n} += ${step}) {`
+    );
+    this.depth++;
+    this.scopes.push(new Map());
+    const cname = this.declare(s.variable, s.variable.name, "int");
+    this.out(`s16 ${cname} = (s16)i${n};`);
+    this.statements(s.body);
+    this.scopes.pop();
+    this.depth--;
+    this.out("}");
+  }
+
+  // -- expressions --------------------------------------------------------
+  // Each returns { code, type } ; type null means an error was reported.
+
+  expr(e) {
+    switch (e.type) {
+      case "NumericLiteral": {
+        if (!Number.isInteger(e.value) || /[.eE]/.test(e.raw.replace(/^0[xX]/, ""))) {
+          this.error(e, "floats are not supported yet (integers only)");
+          return { code: "0", type: null };
+        }
+        if (e.value < INT_MIN || e.value > INT_MAX) {
+          this.error(e, `integer ${e.raw} does not fit in 16 bits (${INT_MIN}..${INT_MAX})`);
+          return { code: "0", type: null };
+        }
+        return { code: String(e.value), type: "int" };
+      }
+      case "BooleanLiteral":
+        return { code: e.value ? "1" : "0", type: "bool" };
+      case "Identifier": {
+        const v = this.lookup(e.name);
+        if (!v) {
+          this.error(e, `unknown variable '${e.name}'`);
+          return { code: "0", type: null };
+        }
+        return { code: v.cname, type: v.type };
+      }
+      case "UnaryExpression":
+        return this.unary(e);
+      case "BinaryExpression":
+        return this.binary(e);
+      case "LogicalExpression":
+        return this.logical(e);
+      case "CallExpression": {
+        const r = this.call(e);
+        if (r && r.type === "void") {
+          this.error(e, "function returns no value");
+          return { code: "0", type: null };
+        }
+        return r || { code: "0", type: null };
+      }
+      default:
+        this.error(e, `unsupported expression: ${e.type}`);
+        return { code: "0", type: null };
+    }
+  }
+
+  unary(e) {
+    const a = this.expr(e.argument);
+    if (!a.type) return a;
+    switch (e.operator) {
+      case "-":
+        return this.need(e.argument, a, "int") ? { code: `(-${a.code})`, type: "int" } : bad();
+      case "~":
+        return this.need(e.argument, a, "int") ? { code: `(s16)(~${a.code})`, type: "int" } : bad();
+      case "not":
+        return this.need(e.argument, a, "bool") ? { code: `(!${a.code})`, type: "bool" } : bad();
+      default:
+        this.error(e, `unsupported operator: ${e.operator}`);
+        return bad();
+    }
+  }
+
+  binary(e) {
+    const l = this.expr(e.left);
+    const r = this.expr(e.right);
+    if (!l.type || !r.type) return bad();
+    const op = e.operator;
+    if (ARITH[op]) {
+      if (!this.need(e.left, l, "int") || !this.need(e.right, r, "int")) return bad();
+      // Lua wraps at 64 bits, C at 16: cast keeps results inside s16.
+      return { code: `(s16)(${l.code} ${ARITH[op]} ${r.code})`, type: "int" };
+    }
+    if (BITWISE[op]) {
+      if (!this.need(e.left, l, "int") || !this.need(e.right, r, "int")) return bad();
+      return { code: `(s16)(${l.code} ${BITWISE[op]} ${r.code})`, type: "int" };
+    }
+    if (op === "//" || op === "%") {
+      if (!this.need(e.left, l, "int") || !this.need(e.right, r, "int")) return bad();
+      return { code: floorOp(op, l.code, r.code), type: "int" };
+    }
+    if (COMPARE[op]) {
+      if (l.type !== r.type) {
+        this.error(e, `cannot compare ${l.type} with ${r.type}`);
+        return bad();
+      }
+      if (l.type === "bool" && op !== "==" && op !== "~=") {
+        this.error(e, "booleans can only be compared with == and ~=");
+        return bad();
+      }
+      return { code: `(${l.code} ${COMPARE[op]} ${r.code})`, type: "bool" };
+    }
+    if (op === "/" || op === "^") {
+      this.error(e, `operator '${op}' needs floats, not supported yet (use // for integer division)`);
+      return bad();
+    }
+    this.error(e, `unsupported operator: ${op}`);
+    return bad();
+  }
+
+  logical(e) {
+    const l = this.expr(e.left);
+    const r = this.expr(e.right);
+    if (!l.type || !r.type) return bad();
+    if (!this.need(e.left, l, "bool") || !this.need(e.right, r, "bool")) return bad();
+    return { code: `(${l.code} ${e.operator === "and" ? "&&" : "||"} ${r.code})`, type: "bool" };
+  }
+
+  need(node, r, type) {
+    if (r.type === type) return true;
+    this.error(node, `expected ${type}, got ${r.type}`);
+    return false;
+  }
+
+  // -- calls --------------------------------------------------------------
+
+  qualifiedName(base) {
+    if (base.type === "Identifier") return base.name;
+    if (base.type === "MemberExpression" && base.indexer === ".") {
+      const left = this.qualifiedName(base.base);
+      return left && `${left}.${base.identifier.name}`;
+    }
+    return null;
+  }
+
+  call(e) {
+    if (e.type !== "CallExpression") {
+      this.error(e, "string/table calls are not supported");
+      return null;
+    }
+    const name = this.qualifiedName(e.base);
+    const binding = name && this.bindings[name];
+    if (!binding) {
+      this.error(e, `unknown function '${name || "?"}' (no binding)`);
+      return null;
+    }
+    if (e.arguments.length !== binding.params.length) {
+      this.error(e, `${name} takes ${binding.params.length} argument(s), got ${e.arguments.length}`);
+      return null;
+    }
+    const args = e.arguments.map((a, i) => {
+      const r = this.expr(a);
+      if (r.type && r.type !== binding.params[i]) {
+        this.error(a, `${name} argument ${i + 1} must be ${binding.params[i]}, got ${r.type}`);
+        return null;
+      }
+      return r.type ? r.code : null;
+    });
+    if (args.some((a) => a === null)) return null;
+    const code = binding.format
+      ? binding.format.replace(/\$(\d+)/g, (_, n) => args[n - 1])
+      : `${binding.c}(${args.join(", ")})`;
+    return { code, type: binding.returns };
+  }
+}
+
+function bad() {
+  return { code: "0", type: null };
+}
+
+// Lua floor semantics via GCC statement expressions (m68k-elf-gcc supports them).
+function floorOp(op, a, b) {
+  if (op === "//") {
+    return `({ s16 _a = ${a}, _b = ${b}, _q = _a / _b; if ((_a % _b != 0) && ((_a < 0) != (_b < 0))) _q--; _q; })`;
+  }
+  return `({ s16 _a = ${a}, _b = ${b}, _r = _a % _b; if (_r != 0 && ((_r < 0) != (_b < 0))) _r += _b; _r; })`;
+}
+
+function emit(chunk, bindings) {
+  return new Emitter(bindings).run(chunk);
+}
+
+module.exports = { emit };

@@ -1,0 +1,18 @@
+{
+  "name": "lua-mdengine",
+  "version": "1.0.0",
+  "description": "Lua to C transpiler plugin for MD Engine",
+  "main": "src/transpile.js",
+  "scripts": {
+    "build": "node tools/build.js",
+    "test": "node --test test/*.test.js"
+  },
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "luaparse": "^0.3.1"
+  },
+  "private": true
+}

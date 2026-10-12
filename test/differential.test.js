@@ -1,0 +1,89 @@
+// Run the same program under real Lua 5.4 and under gcc-compiled transpiled C,
+// compare printed output. Skipped when lua5.4 or gcc are missing.
+const test = require("node:test");
+const assert = require("node:assert");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { transpile } = require("../src/transpile");
+
+const have = (cmd) => spawnSync(cmd, ["--version"]).status !== null && !spawnSync(cmd, ["--version"]).error;
+const skip = !(have("lua5.4") && have("gcc")) && "needs lua5.4 and gcc";
+
+// Lua prelude: log(n) prints n. C side: TBCE_LogParam prints "%d\n".
+const programs = {
+  loops: `
+    local sum = 0
+    for i = 1, 10 do sum = sum + i end
+    log(sum)
+    for i = 10, 1, -3 do log(i) end
+    local n = 0
+    while n < 5 do
+      n = n + 1
+      if n == 3 then break end
+    end
+    log(n)`,
+  floordiv_mod: `
+    for _, a in ipairs({}) do end
+    local a = -7
+    local b = 2
+    log(a // b)
+    log(a % b)
+    log(7 // -2)
+    log(7 % -2)
+    log(-7 // -2)
+    log(-7 % -2)
+    log(6 // 3)
+    log(6 % 3)`.replace("for _, a in ipairs({}) do end\n", ""),
+  logic: `
+    local a = 5
+    local f = a > 3 and a < 10
+    if f then log(1) else log(0) end
+    if not f or a == 0 then log(1) else log(0) end
+    local t = true
+    if t == (a > 1) then log(7) end`,
+  bits: `
+    local x = 12
+    log(x & 5)
+    log(x | 3)
+    log(x ~ 5)
+    log(x << 2)
+    log(x >> 1)
+    log(~x)`,
+  nested: `
+    local total = 0
+    for i = 1, 4 do
+      for j = i, 4 do
+        if (i + j) % 2 == 0 then total = total + i * j end
+      end
+    end
+    log(total)
+    do local total = 100 log(total) end
+    log(total)`,
+};
+
+for (const [name, lua] of Object.entries(programs)) {
+  test(`differential: ${name}`, { skip }, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "luamd-"));
+    const luaFile = path.join(dir, "p.lua");
+    fs.writeFileSync(luaFile, `local function log(n) print(n) end\n${lua}\n`);
+    const expected = spawnSync("lua5.4", [luaFile], { encoding: "utf8" });
+    assert.strictEqual(expected.status, 0, expected.stderr);
+
+    const r = transpile(lua);
+    assert.deepStrictEqual(r.diagnostics, []);
+    const cFile = path.join(dir, "p.c");
+    fs.writeFileSync(
+      cFile,
+      `#include <stdio.h>\n#include <stdint.h>\n#include <stdbool.h>\ntypedef int16_t s16;\ntypedef int32_t s32;\n` +
+        `#define TBCE_LogParam(f, v) printf(f "\\n", (int)(v))\n` +
+        `int main(void) {\n${r.lines.join("\n")}\nreturn 0;\n}\n`
+    );
+    const exe = path.join(dir, "p");
+    const cc = spawnSync("gcc", ["-Wall", "-Werror", "-Wno-unused-variable", "-o", exe, cFile], { encoding: "utf8" });
+    assert.strictEqual(cc.status, 0, cc.stderr + "\n" + fs.readFileSync(cFile, "utf8"));
+    const actual = spawnSync(exe, { encoding: "utf8" });
+    assert.strictEqual(actual.stdout, expected.stdout);
+  });
+}

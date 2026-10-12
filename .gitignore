@@ -1,0 +1,7 @@
+# Proprietary MD Engine copies, local reference only
+engine/
+engine-src/
+
+node_modules/
+dist/
+*.bak

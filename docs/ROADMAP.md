@@ -1,0 +1,61 @@
+# Roadmap and design decisions
+
+## Decision: Lua to C transpiler as an events plugin
+
+Options considered:
+
+| Option | Verdict |
+|--------|---------|
+| A. Transpile Lua to C inside an event plugin's `compile()` | **Chosen.** No app patching, no runtime RAM cost, survives updates. |
+| B. Embed the Lua VM (compile `lua.c` with m68k-gcc via an engine plugin) | Rejected for now. 64 KB RAM. Fallback only. |
+| C. Patch the app (editor, compiler) | Rejected. Main process is bytecode, breaks on Steam updates. |
+
+## Scope for v1 (typed subset)
+
+- integers and fixed point numbers, locals, arithmetic, comparisons, `and`/`or`/`not`
+- `if`/`elseif`/`else`, `while`, numeric `for`, `break`
+- calls to a table of bound engine functions (`actor.set_position(...)`, `camera.shake(...)`, ...)
+- engine variables read/write
+- NOT in v1: dynamic tables, strings, closures, metatables, coroutines, varargs
+
+Unsupported syntax must produce a clear compile warning with line numbers, never silent wrong C.
+
+## Milestones
+
+1. **Walking skeleton** (done): `plugin/` with plugin.json, engine.json, `eventLua.js` stub that warns and emits comments.
+2. **See real output**: symlink into a test project, build, read the generated C. Record in `ENGINE-ANALYSIS.md`: how variables, `self`, and async scripts look in C; where plugin C files land.
+3. **Parser** (done, sandbox check pending): luaparse 0.3.1 bundled by esbuild into `plugin/events/eventLua.js` (no `require`, no Node APIs in the bundle). Still unverified: loads inside the app's plugin loader.
+4. **Emitter** (done for v1 core): `src/{parser,emitter,bindings,transpile,eventLua}.js`; `npm run build` bundles to `plugin/events/eventLua.js`; `npm test` runs golden tests plus differential tests (same program under `lua5.4` and host `gcc`, outputs compared). Generated C also passes `m68k-elf-gcc -fsyntax-only`.
+5. **Bindings**: start with what stock events already emit (read their `compile()` call sites).
+6. **Suspension**: design how `wait`/tween style calls work (`TBCE_ScriptContext` async). Maybe split a Lua script at wait points into multiple callbacks.
+7. **Editor polish**: Lua highlighting for the code field if possible without patching the app. Likely not possible (Prism grammar is bundled), so skip.
+8. **Distribution**: package for the plugin repository format (`repository.json`).
+
+## Risks
+
+- Helper API is bytecode: breaks silently on engine updates. Pin tested engine version (1.0.9) in docs.
+- Plugin sandbox may forbid parts of a parser or limit size. Verify at milestone 3.
+- Async scripts (milestone 6) are the hardest part.
+
+## Workflow rules
+
+- Never edit `engine/` or `engine-src/`.
+- Keep the final plugin dependency free at runtime.
+
+## Transpiler semantics (implemented)
+
+- Types: `int` (C `s16`, range -32768..32767, literals outside it are errors) and `bool`. Fixed per local at declaration.
+- Lua treats `0` as true, so `if`/`while` conditions and `and`/`or`/`not` operands must be `bool`; otherwise compile error. Compare explicitly (`x ~= 0`).
+- `//` and `%` use Lua floor semantics via GCC statement expressions (verified against `lua5.4`).
+- `+ - *` and bit ops wrap at 16 bits (Lua wraps at 64). Known difference, documented.
+- `for` uses an `s32` counter and a fresh `s16` copy of the loop variable per iteration (Lua semantics, no wrap at 32767).
+- Any error diagnostic means no C is emitted at all, only warnings.
+- Not yet: floats/fixed point, strings, tables, functions, `repeat`, `goto`, multiple assignment, `return`, engine variables, async calls.
+- Bindings: only `log(n)` so far (maps to `TBCE_LogParam`, seen in `TBCE_Hal.c`). Add entries in `src/bindings.js` only after seeing the C side.
+
+## Next
+
+1. Milestone 2 still open: build a project with the plugin, read generated C. Needed to learn engine variable access (`TBCE_Variables[]`, index mapping by helpers) and where the inline statements land (callback body vs file scope).
+2. Bindings from stock events (actor, camera, scene).
+3. Engine variable read/write.
+4. Suspension (milestone 6).

@@ -1,0 +1,88 @@
+const test = require("node:test");
+const assert = require("node:assert");
+const { transpile } = require("../src/transpile");
+
+const ok = (lua) => {
+  const r = transpile(lua);
+  assert.deepStrictEqual(r.diagnostics, []);
+  return r.lines;
+};
+const fails = (lua, re) => {
+  const r = transpile(lua);
+  assert.deepStrictEqual(r.lines, []);
+  assert.ok(r.diagnostics.some((d) => d.severity === "error" && re.test(d.message)), JSON.stringify(r.diagnostics));
+  return r;
+};
+
+test("local and arithmetic", () => {
+  assert.deepStrictEqual(ok("local a = 1\nlocal b = a + 2"), [
+    "s16 a_1 = 1;",
+    "s16 b_2 = (s16)(a_1 + 2);",
+  ]);
+});
+
+test("if / elseif / else", () => {
+  assert.deepStrictEqual(
+    ok("local x = 3\nif x < 1 then x = 1 elseif x > 5 then x = 5 else x = 0 end"),
+    [
+      "s16 x_1 = 3;",
+      "if ((x_1 < 1)) {",
+      "  x_1 = 1;",
+      "}",
+      "else if ((x_1 > 5)) {",
+      "  x_1 = 5;",
+      "}",
+      "else {",
+      "  x_1 = 0;",
+      "}",
+    ]
+  );
+});
+
+test("while with break", () => {
+  assert.deepStrictEqual(ok("local i = 0\nwhile true do i = i + 1 if i == 3 then break end end").slice(0, 3), [
+    "s16 i_1 = 0;",
+    "while (1) {",
+    "  i_1 = (s16)(i_1 + 1);",
+  ]);
+});
+
+test("numeric for copies loop variable", () => {
+  assert.deepStrictEqual(ok("for i = 1, 3 do log(i) end"), [
+    "for (s32 i1 = 1, lim1 = 3; i1 <= lim1; i1 += 1) {",
+    "  s16 i_2 = (s16)i1;",
+    '  TBCE_LogParam("%d", i_2);',
+    "}",
+  ]);
+});
+
+test("negative step", () => {
+  assert.ok(ok("for i = 3, 1, -1 do end")[0].includes("i1 >= lim1; i1 += -1"));
+});
+
+test("shadowing in same scope gets unique C names", () => {
+  assert.deepStrictEqual(ok("local x = 1\nlocal x = x + 1"), [
+    "s16 x_1 = 1;",
+    "s16 x_2 = (s16)(x_1 + 1);",
+  ]);
+});
+
+test("errors: condition must be bool", () => {
+  fails("local x = 1\nif x then end", /condition must be boolean/);
+});
+test("errors: float", () => fails("local x = 1.5", /floats/));
+test("errors: out of range", () => fails("local x = 40000", /16 bits/));
+test("errors: unknown function", () => fails("foo()", /unknown function 'foo'/));
+test("errors: unknown variable", () => fails("x = 1", /unknown variable/));
+test("errors: type mismatch", () => fails("local x = 1\nx = true", /type mismatch/));
+test("errors: string", () => fails('local s = "a"', /unsupported expression: StringLiteral/));
+test("errors: syntax error has line", () => {
+  const r = transpile("local x =\n\n+");
+  assert.strictEqual(r.diagnostics[0].severity, "error");
+  assert.ok(r.diagnostics[0].line >= 1);
+});
+test("errors: bad arg count", () => fails("log(1, 2)", /takes 1 argument/));
+test("errors: no partial output", () => {
+  const r = transpile("local a = 1\nlocal b = 1.5");
+  assert.deepStrictEqual(r.lines, []);
+});

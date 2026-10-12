@@ -1,0 +1,10 @@
+{
+  "type": "eventsPlugin",
+  "name": "Lua Scripting",
+  "author": "legendaryredfox",
+  "url": "https://github.com/legendaryredfox/lua_mdengine",
+  "description": "Write event scripts in Lua. Lua is transpiled to C at build time.",
+  "license": "MIT",
+  "version": "0.1.0",
+  "mdeVersion": ">=0.0.0"
+}
