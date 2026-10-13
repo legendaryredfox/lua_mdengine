@@ -1,8 +1,6 @@
 const { transpile } = require("./transpile");
 const { varFields, resolver, actorFields, actorResolver } = require("./varFields");
 
-let eventCounter = 0;
-
 // Builds a Lua Script event. canWait events are marked asyncEvent so the
 // engine compiles the surrounding script as a resumable callback; only those
 // accept wait(frames) at the top level of the Lua code.
@@ -28,15 +26,11 @@ function createLuaEvent({ id, name, canWait }) {
 
     const globals = resolver(input, variableAccess);
     const actors = actorResolver(input, actorExpression);
-    let result = transpile(code, { globals, actors });
-    const suspended = result.parts && result.parts.waits.length > 0;
-    if (suspended && result.lines.length) {
-      if (!canWait) {
-        warnings(`${name}: wait() needs the "Lua Script (can wait)" event`);
-        return;
-      }
-      // Locals become static in the callback: keep names unique per event.
-      result = transpile(code, { globals, actors, prefix: `e${++eventCounter}_` });
+    const result = transpile(code, { globals, actors });
+    const suspended = result.waits > 0;
+    if (suspended && !canWait && result.lines.length) {
+      warnings(`${name}: wait() needs the "Lua Script (can wait)" event`);
+      return;
     }
 
     for (const d of result.diagnostics) {
@@ -49,30 +43,23 @@ function createLuaEvent({ id, name, canWait }) {
     for (const macro of result.requires || []) registerCDefine(macro.replace(/^TBCE_/, ""));
 
     cmnt("Lua Script");
-    const block = (lines) => {
-      emitStmt(stmtRaw("{"));
-      for (const line of lines) emitStmt(stmtRaw("  " + line));
-      emitStmt(stmtRaw("}"));
-    };
-
-    if (!suspended) {
-      startLine();
-      // Wrap in a block so Lua locals do not leak into the surrounding callback.
-      block(result.lines);
-      endLine(true);
-      return;
-    }
-
-    const { prelude, segments, waits } = result.parts;
-    segments.forEach((seg, i) => {
-      if (seg.length || (i === 0 && prelude.length)) {
-        startLine();
-        if (i === 0) for (const line of prelude) emitStmt(stmtRaw(line));
-        if (seg.length) block(seg);
+    startLine();
+    // One block keeps Lua locals out of the surrounding callback. Waits stay
+    // inside it: the engine's wait helper emits a resume label, and C allows
+    // jumping to a label inside a nested block (locals are static for that).
+    emitStmt(stmtRaw("{"));
+    for (const line of result.lines) {
+      const m = /^\s*\/\/@wait (\d+)$/.exec(line);
+      if (m) {
         endLine(true);
+        wait({ type: "number", value: Number(m[1]) }, "frames");
+        startLine();
+      } else {
+        emitStmt(stmtRaw("  " + line));
       }
-      if (i < waits.length) wait({ type: "number", value: waits[i] }, "frames");
-    });
+    }
+    emitStmt(stmtRaw("}"));
+    endLine(true);
   };
 
   const event = { id, name, groups: ["EVENT_GROUP_PLUGINS"], fields, compile };

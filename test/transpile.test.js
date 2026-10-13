@@ -250,37 +250,65 @@ test("user C function directive errors", () => {
   fails("--@c void f(s16 a)\nf()", /takes 1 argument/);
 });
 
-test("wait splits the script into segments", () => {
+test("wait becomes a marker line and locals become static", () => {
   const r = transpile("local function f(x) return x + 1 end\nlocal n = f(1)\nwait(10)\nn = n + 1\nwait(2)");
   assert.deepStrictEqual(r.diagnostics, []);
-  assert.deepStrictEqual(r.parts.waits, [10, 2]);
-  assert.deepStrictEqual(r.parts.prelude, [
+  assert.strictEqual(r.waits, 2);
+  assert.deepStrictEqual(r.lines, [
     "s16 f_1(s16 x_2) {",
     "  return (s16)(x_2 + 1);",
     "}",
     "static s16 n_3;",
+    "n_3 = f_1(1);",
+    "//@wait 10",
+    "n_3 = (s16)(n_3 + 1);",
+    "//@wait 2",
   ]);
-  assert.deepStrictEqual(r.parts.segments, [["n_3 = f_1(1);"], ["n_3 = (s16)(n_3 + 1);"], []]);
 });
 
-test("wait prefix keeps names unique per event", () => {
-  const r = transpile("local n = 1\nwait(1)\nn = 2", { prefix: "e7_" });
-  assert.deepStrictEqual(r.parts.prelude, ["static s16 n_e7_1;"]);
+test("wait inside loops and ifs", () => {
+  const r = transpile("local t = 0\nwhile true do\n  t = t + 1\n  if t > 2 then wait(5) end\nend\nfor i = 1, 3 do wait(1) end");
+  assert.deepStrictEqual(r.diagnostics, []);
+  assert.strictEqual(r.waits, 2);
+  assert.deepStrictEqual(r.lines, [
+    "static s16 t_1;",
+    "t_1 = 0;",
+    "while (1) {",
+    "  t_1 = (s16)(t_1 + 1);",
+    "  if ((t_1 > 2)) {",
+    "    //@wait 5",
+    "  }",
+    "}",
+    "{",
+    "  static s32 i2; static s32 lim2;",
+    "  i2 = 1; lim2 = 3;",
+    "  for (; i2 <= lim2; i2 += 1) {",
+    "    static s16 i_3;",
+    "    i_3 = (s16)i2;",
+    "    //@wait 1",
+    "  }",
+    "}",
+  ]);
 });
 
-test("scripts without wait have no parts", () => {
-  assert.strictEqual(transpile("local n = 1").parts, undefined);
+test("loops without wait keep automatic counters even in suspending scripts", () => {
+  const r = transpile("wait(1)\nfor i = 1, 2 do end");
+  assert.ok(r.lines.some((l) => l.startsWith("for (s32 i")));
+});
+
+test("scripts without wait have no static locals", () => {
+  const r = transpile("local n = 1");
+  assert.deepStrictEqual(r.lines, ["s16 n_1 = 1;"]);
+  assert.strictEqual(r.waits, 0);
 });
 
 test("wait errors", () => {
-  fails("local n = 1\nif n == 1 then wait(3) end", /only supported at the top level/);
-  fails("local function f() wait(3) end\nf()", /only supported at the top level/);
+  fails("local function f() wait(3) end\nf()", /cannot be used inside a function/);
   fails("local n = 1\nwait(n)", /integer literal/);
   fails("wait(1.5)", /integer literal/);
   fails("wait(4000)", /integer literal/);
   fails("wait()", /integer literal/);
 });
-
 const actors = (n) => ({ self: "__self", a1: "__a0" }[n] || null);
 
 test("actor bindings", () => {

@@ -100,9 +100,9 @@ Engine facts: events that suspend export `asyncEvent: true`; `helpers.wait(scrip
 What we do:
 
 - Second event `PLUGIN_LUA_SCRIPT_ASYNC` "Lua Script (can wait)" (`asyncEvent: true`; built from `src/luaEvent.js`). The plain "Lua Script" event warns and emits nothing when the code has `wait`, because the flag is per event module and would make every script async.
-- `wait(n)`: statement at the top level of the Lua code only, `n` an integer literal 0..3600 frames. Not inside `if`/loops/functions (clear error).
-- The transpiler splits the code into segments. The event emits `startLine`, segment block, `endLine`, then calls the engine's `wait` helper, so the engine owns the `pc` numbering.
-- Top-level `local`s become `static` (they must survive `return false`), initialized in place; top-level `local function`s are hoisted to function scope. Static storage is shared by every instance of the script (an actor script used by several actors shares them). Names get a per-event prefix (`n_e1_3`) so several Lua events in one C function do not collide.
-- Differential-tested with `wait` as a no-op (same results as `lua5.4`); end to end: exported, built into a ROM.
+- `wait(n)`: a statement anywhere in the Lua code (inside `if`, `while`, `for`, `repeat`), `n` an integer literal 0..3600 frames. Not inside a local function (clear error).
+- The transpiler emits one continuous C block and a marker line `//@wait N` at each wait. The event ends the current statement group, calls the engine's `wait` helper (which emits the resume label inside the nested block; C allows `goto` to a label inside a nested block) and starts a new group, so the engine owns the `pc` numbering. Verified in a real export: waits inside `for`/`if`/`while` build into a ROM.
+- When a script has any wait, every `local` (outside functions) is declared `static` (`static s16 n; n = init;`), because the callback returns at a wait and re-enters through the jump table; a `for` that contains a wait uses static `s32` counters and a static loop variable. Static storage is shared by every instance of the script (an actor script used by several actors shares them). Block scope keeps names from clashing between Lua events.
+- Differential-tested with `wait` as a no-op (same results as `lua5.4`), including waits in loops.
 
-Not done: `wait` inside loops/ifs (needs per-iteration resume points), seconds (`"time"` units), waiting on tweens, threads, `wait` in scene start scripts (check how the engine builds an async scene start).
+Not done: seconds (`"time"` units), waiting on tweens, threads, `wait` in scene start scripts (check how the engine builds an async scene start).

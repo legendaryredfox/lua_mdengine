@@ -2005,6 +2005,18 @@ var require_emitter = __commonJS({
     var FIX_MAX = INT_MAX;
     var FIX_SHIFT = 8;
     var CTYPE = { int: "s16", bool: "bool", fix: "ff16" };
+    var WAIT_MARK = "//@wait ";
+    function containsWait(_emitter, node) {
+      if (Array.isArray(node)) return node.some((n) => containsWait(_emitter, n));
+      if (!node || typeof node !== "object") return false;
+      if (node.type === "FunctionDeclaration" || node.type === "FunctionExpression") return false;
+      if (node.type === "CallStatement" && node.expression.type === "CallExpression" && node.expression.base.type === "Identifier" && node.expression.base.name === "wait") return true;
+      for (const key of Object.keys(node)) {
+        if (key === "loc" || key === "range") continue;
+        if (containsWait(_emitter, node[key])) return true;
+      }
+      return false;
+    }
     var isFloatRaw = (raw) => /[.eE]/.test(raw.replace(/^0[xX]/, ""));
     var ARITH = { "+": "+", "-": "-", "*": "*" };
     var COMPARE = { "<": "<", "<=": "<=", ">": ">", ">=": ">=", "==": "==", "~=": "!=" };
@@ -2022,9 +2034,7 @@ var require_emitter = __commonJS({
         this.uid = 0;
         this.prefix = opts.prefix || "";
         this.suspend = false;
-        this.prelude = [];
-        this.segments = [];
-        this.waits = [];
+        this.waits = 0;
         this.globalCache = /* @__PURE__ */ new Map();
         this.protos = /* @__PURE__ */ new Set();
         this.requires = /* @__PURE__ */ new Set();
@@ -2076,44 +2086,25 @@ var require_emitter = __commonJS({
       }
       // -- entry --------------------------------------------------------------
       run(chunk) {
-        this.suspend = chunk.body.some((st) => this.isWait(st));
+        this.suspend = containsWait(this, chunk.body);
         this.scopes.push(/* @__PURE__ */ new Map());
-        if (this.suspend) this.segments.push(this.lines = []);
         this.statements(chunk.body);
         this.scopes.pop();
-        const protos = [...this.protos];
-        if (!this.suspend) {
-          this.lines.unshift(...protos);
-          return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires] };
-        }
-        const prelude = [...protos, ...this.prelude];
-        const lines = [...prelude];
-        this.segments.forEach((seg, i) => {
-          if (i > 0) lines.push(`// wait ${this.waits[i - 1]} frames`);
-          lines.push(...seg);
-        });
-        return {
-          lines,
-          diagnostics: this.diagnostics,
-          requires: [...this.requires],
-          parts: { prelude, segments: this.segments, waits: this.waits }
-        };
+        this.lines.unshift(...this.protos);
+        return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires], waits: this.waits };
       }
       // wait(n) as a statement (not shadowed by a local of that name).
       isWait(st) {
         return st.type === "CallStatement" && st.expression.type === "CallExpression" && st.expression.base.type === "Identifier" && st.expression.base.name === "wait" && !this.lookup("wait");
       }
       waitStatement(s) {
-        const call = s.expression;
-        if (this.scopes.length > 1 || this.fns.length) {
-          return this.error(s, "wait() is only supported at the top level of the script (not inside if/loops/functions)");
-        }
-        const a = call.arguments;
+        const a = s.expression.arguments;
+        if (this.fns.length) return this.error(s, "wait() cannot be used inside a function");
         if (a.length !== 1 || a[0].type !== "NumericLiteral" || isFloatRaw(a[0].raw) || a[0].value < 0 || a[0].value > 3600) {
           return this.error(s, "wait() takes one integer literal, the number of frames (0..3600)");
         }
-        this.waits.push(a[0].value);
-        this.segments.push(this.lines = []);
+        this.waits++;
+        this.out(`${WAIT_MARK}${a[0].value}`);
       }
       statements(list) {
         for (const s of list) this.statement(s);
@@ -2132,7 +2123,7 @@ var require_emitter = __commonJS({
           case "WhileStatement":
             return this.whileStatement(s);
           case "FunctionDeclaration":
-            return this.hoisted(() => this.functionDeclaration(s));
+            return this.functionDeclaration(s);
           case "ReturnStatement":
             return this.returnStatement(s);
           case "RepeatStatement":
@@ -2147,18 +2138,6 @@ var require_emitter = __commonJS({
             this.error(s, `unsupported statement: ${s.type}`);
         }
       }
-      // In suspend mode top-level function definitions go to the function-scope
-      // prelude so every segment can see them.
-      hoisted(fn) {
-        if (!this.suspend || this.scopes.length > 1 || this.fns.length) return fn();
-        const saved = this.lines;
-        this.lines = this.prelude;
-        try {
-          return fn();
-        } finally {
-          this.lines = saved;
-        }
-      }
       localStatement(s) {
         if (s.variables.length !== s.init.length) {
           return this.error(s, "local needs exactly one initial value per variable");
@@ -2169,8 +2148,8 @@ var require_emitter = __commonJS({
           if (!type) return;
           if (type === "actor") return this.error(v, "actors cannot be stored in variables; pass self / a1..a4 directly");
           const cname = this.declare(v, v.name, type);
-          if (this.suspend && this.scopes.length === 1 && !this.fns.length) {
-            this.prelude.push(`static ${CTYPE[type]} ${cname};`);
+          if (this.suspend && !this.fns.length) {
+            this.out(`static ${CTYPE[type]} ${cname};`);
             this.out(`${cname} = ${code};`);
           } else {
             this.out(`${CTYPE[type]} ${cname} = ${code};`);
@@ -2362,17 +2341,35 @@ var require_emitter = __commonJS({
         if (!start.type || !limit.type) return;
         const n = this.tag();
         const cmp = step > 0 ? "<=" : ">=";
-        this.out(
-          `for (s32 i${n} = ${start.code}, lim${n} = ${limit.code}; i${n} ${cmp} lim${n}; i${n} += ${step}) {`
-        );
+        const suspending = this.suspend && !this.fns.length && containsWait(this, s.body);
+        if (suspending) {
+          this.out("{");
+          this.depth++;
+          this.out(`static s32 i${n}; static s32 lim${n};`);
+          this.out(`i${n} = ${start.code}; lim${n} = ${limit.code};`);
+          this.out(`for (; i${n} ${cmp} lim${n}; i${n} += ${step}) {`);
+        } else {
+          this.out(
+            `for (s32 i${n} = ${start.code}, lim${n} = ${limit.code}; i${n} ${cmp} lim${n}; i${n} += ${step}) {`
+          );
+        }
         this.depth++;
         this.scopes.push(/* @__PURE__ */ new Map());
         const cname = this.declare(s.variable, s.variable.name, "int");
-        this.out(`s16 ${cname} = (s16)i${n};`);
+        if (suspending) {
+          this.out(`static s16 ${cname};`);
+          this.out(`${cname} = (s16)i${n};`);
+        } else {
+          this.out(`s16 ${cname} = (s16)i${n};`);
+        }
         this.statements(s.body);
         this.scopes.pop();
         this.depth--;
         this.out("}");
+        if (suspending) {
+          this.depth--;
+          this.out("}");
+        }
       }
       // -- expressions --------------------------------------------------------
       // Each returns { code, type } ; type null means an error was reported.
@@ -2675,7 +2672,7 @@ var require_emitter = __commonJS({
     function emit(chunk, bindings, opts) {
       return new Emitter(bindings, opts).run(chunk);
     }
-    module2.exports = { emit };
+    module2.exports = { emit, WAIT_MARK };
   }
 });
 
@@ -2827,7 +2824,6 @@ var require_transpile = __commonJS({
       const result = emit(parsed.ast, merged, { globals: opts.globals, actors: opts.actors, constants, prefix: opts.prefix });
       if (result.diagnostics.some((d) => d.severity === "error")) {
         result.lines = [];
-        delete result.parts;
       }
       return result;
     }
@@ -2870,7 +2866,6 @@ var require_luaEvent = __commonJS({
   "src/luaEvent.js"(exports2, module2) {
     var { transpile } = require_transpile();
     var { varFields, resolver, actorFields, actorResolver } = require_varFields();
-    var eventCounter = 0;
     function createLuaEvent2({ id, name, canWait }) {
       const fields = [
         ...varFields("Lua"),
@@ -2890,14 +2885,11 @@ var require_luaEvent = __commonJS({
         if (!code) return;
         const globals = resolver(input, variableAccess);
         const actors = actorResolver(input, actorExpression);
-        let result = transpile(code, { globals, actors });
-        const suspended = result.parts && result.parts.waits.length > 0;
-        if (suspended && result.lines.length) {
-          if (!canWait) {
-            warnings(`${name}: wait() needs the "Lua Script (can wait)" event`);
-            return;
-          }
-          result = transpile(code, { globals, actors, prefix: `e${++eventCounter}_` });
+        const result = transpile(code, { globals, actors });
+        const suspended = result.waits > 0;
+        if (suspended && !canWait && result.lines.length) {
+          warnings(`${name}: wait() needs the "Lua Script (can wait)" event`);
+          return;
         }
         for (const d of result.diagnostics) {
           warnings(`${name} line ${d.line}: ${d.message}`);
@@ -2905,27 +2897,20 @@ var require_luaEvent = __commonJS({
         if (!result.lines.length) return;
         for (const macro of result.requires || []) registerCDefine(macro.replace(/^TBCE_/, ""));
         cmnt("Lua Script");
-        const block = (lines) => {
-          emitStmt(stmtRaw("{"));
-          for (const line of lines) emitStmt(stmtRaw("  " + line));
-          emitStmt(stmtRaw("}"));
-        };
-        if (!suspended) {
-          startLine();
-          block(result.lines);
-          endLine(true);
-          return;
-        }
-        const { prelude, segments, waits } = result.parts;
-        segments.forEach((seg, i) => {
-          if (seg.length || i === 0 && prelude.length) {
-            startLine();
-            if (i === 0) for (const line of prelude) emitStmt(stmtRaw(line));
-            if (seg.length) block(seg);
+        startLine();
+        emitStmt(stmtRaw("{"));
+        for (const line of result.lines) {
+          const m = /^\s*\/\/@wait (\d+)$/.exec(line);
+          if (m) {
             endLine(true);
+            wait({ type: "number", value: Number(m[1]) }, "frames");
+            startLine();
+          } else {
+            emitStmt(stmtRaw("  " + line));
           }
-          if (i < waits.length) wait({ type: "number", value: waits[i] }, "frames");
-        });
+        }
+        emitStmt(stmtRaw("}"));
+        endLine(true);
       };
       const event = { id, name, groups: ["EVENT_GROUP_PLUGINS"], fields, compile };
       if (canWait) event.asyncEvent = true;

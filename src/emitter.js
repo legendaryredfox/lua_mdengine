@@ -9,6 +9,27 @@ const FIX_MAX = INT_MAX;
 const FIX_SHIFT = 8; // ff16: 8.8 fixed point in an s16 (range -128..127.996, step 1/256)
 const CTYPE = { int: "s16", bool: "bool", fix: "ff16" };
 
+// Marker line the event turns into the engine's wait helper call.
+const WAIT_MARK = "//@wait ";
+
+// Does this AST subtree call wait() (outside nested function bodies)?
+function containsWait(_emitter, node) {
+  if (Array.isArray(node)) return node.some((n) => containsWait(_emitter, n));
+  if (!node || typeof node !== "object") return false;
+  if (node.type === "FunctionDeclaration" || node.type === "FunctionExpression") return false;
+  if (
+    node.type === "CallStatement" &&
+    node.expression.type === "CallExpression" &&
+    node.expression.base.type === "Identifier" &&
+    node.expression.base.name === "wait"
+  ) return true;
+  for (const key of Object.keys(node)) {
+    if (key === "loc" || key === "range") continue;
+    if (containsWait(_emitter, node[key])) return true;
+  }
+  return false;
+}
+
 const isFloatRaw = (raw) => /[.eE]/.test(raw.replace(/^0[xX]/, ""));
 
 const ARITH = { "+": "+", "-": "-", "*": "*" };
@@ -31,12 +52,11 @@ class Emitter {
     // Unique C name suffix. opts.prefix keeps names distinct when several Lua
     // events share one C function (needed once locals become static).
     this.prefix = opts.prefix || "";
-    // Suspend mode: the script has top-level wait() calls and is split into
-    // segments; see segmentation notes in docs/ROADMAP.md.
+    // Suspend mode: the script has wait() calls. Each becomes a marker line
+    // (WAIT_MARK + frames) that the event replaces with the engine's wait
+    // helper; locals become static so they survive the callback returning.
     this.suspend = false;
-    this.prelude = []; // function-scope lines (statics, local functions)
-    this.segments = [];
-    this.waits = [];
+    this.waits = 0;
     this.globalCache = new Map();
     this.protos = new Set(); // extern prototypes of called user C functions
     this.requires = new Set(); // engine feature macros used by bound calls
@@ -100,28 +120,12 @@ class Emitter {
   // -- entry --------------------------------------------------------------
 
   run(chunk) {
-    this.suspend = chunk.body.some((st) => this.isWait(st));
+    this.suspend = containsWait(this, chunk.body);
     this.scopes.push(new Map());
-    if (this.suspend) this.segments.push((this.lines = []));
     this.statements(chunk.body);
     this.scopes.pop();
-    const protos = [...this.protos];
-    if (!this.suspend) {
-      this.lines.unshift(...protos);
-      return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires] };
-    }
-    const prelude = [...protos, ...this.prelude];
-    const lines = [...prelude];
-    this.segments.forEach((seg, i) => {
-      if (i > 0) lines.push(`// wait ${this.waits[i - 1]} frames`);
-      lines.push(...seg);
-    });
-    return {
-      lines,
-      diagnostics: this.diagnostics,
-      requires: [...this.requires],
-      parts: { prelude, segments: this.segments, waits: this.waits },
-    };
+    this.lines.unshift(...this.protos);
+    return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires], waits: this.waits };
   }
 
   // wait(n) as a statement (not shadowed by a local of that name).
@@ -136,16 +140,13 @@ class Emitter {
   }
 
   waitStatement(s) {
-    const call = s.expression;
-    if (this.scopes.length > 1 || this.fns.length) {
-      return this.error(s, "wait() is only supported at the top level of the script (not inside if/loops/functions)");
-    }
-    const a = call.arguments;
+    const a = s.expression.arguments;
+    if (this.fns.length) return this.error(s, "wait() cannot be used inside a function");
     if (a.length !== 1 || a[0].type !== "NumericLiteral" || isFloatRaw(a[0].raw) || a[0].value < 0 || a[0].value > 3600) {
       return this.error(s, "wait() takes one integer literal, the number of frames (0..3600)");
     }
-    this.waits.push(a[0].value);
-    this.segments.push((this.lines = []));
+    this.waits++;
+    this.out(`${WAIT_MARK}${a[0].value}`);
   }
 
   statements(list) {
@@ -167,7 +168,7 @@ class Emitter {
       case "WhileStatement":
         return this.whileStatement(s);
       case "FunctionDeclaration":
-        return this.hoisted(() => this.functionDeclaration(s));
+        return this.functionDeclaration(s);
       case "ReturnStatement":
         return this.returnStatement(s);
       case "RepeatStatement":
@@ -183,19 +184,6 @@ class Emitter {
     }
   }
 
-  // In suspend mode top-level function definitions go to the function-scope
-  // prelude so every segment can see them.
-  hoisted(fn) {
-    if (!this.suspend || this.scopes.length > 1 || this.fns.length) return fn();
-    const saved = this.lines;
-    this.lines = this.prelude;
-    try {
-      return fn();
-    } finally {
-      this.lines = saved;
-    }
-  }
-
   localStatement(s) {
     if (s.variables.length !== s.init.length) {
       return this.error(s, "local needs exactly one initial value per variable");
@@ -207,9 +195,9 @@ class Emitter {
       if (!type) return;
       if (type === "actor") return this.error(v, "actors cannot be stored in variables; pass self / a1..a4 directly");
       const cname = this.declare(v, v.name, type);
-      if (this.suspend && this.scopes.length === 1 && !this.fns.length) {
+      if (this.suspend && !this.fns.length) {
         // Must survive the callback returning at a wait: static storage.
-        this.prelude.push(`static ${CTYPE[type]} ${cname};`);
+        this.out(`static ${CTYPE[type]} ${cname};`);
         this.out(`${cname} = ${code};`);
       } else {
         this.out(`${CTYPE[type]} ${cname} = ${code};`);
@@ -422,18 +410,38 @@ class Emitter {
     if (!start.type || !limit.type) return;
     const n = this.tag();
     const cmp = step > 0 ? "<=" : ">=";
+    // A wait inside the loop: counters and loop variable must be static so
+    // they survive the callback returning, and the loop is entered by goto.
+    const suspending = this.suspend && !this.fns.length && containsWait(this, s.body);
     // s32 counter so a limit of 32767 cannot wrap.
-    this.out(
-      `for (s32 i${n} = ${start.code}, lim${n} = ${limit.code}; i${n} ${cmp} lim${n}; i${n} += ${step}) {`
-    );
+    if (suspending) {
+      this.out("{");
+      this.depth++;
+      this.out(`static s32 i${n}; static s32 lim${n};`);
+      this.out(`i${n} = ${start.code}; lim${n} = ${limit.code};`);
+      this.out(`for (; i${n} ${cmp} lim${n}; i${n} += ${step}) {`);
+    } else {
+      this.out(
+        `for (s32 i${n} = ${start.code}, lim${n} = ${limit.code}; i${n} ${cmp} lim${n}; i${n} += ${step}) {`
+      );
+    }
     this.depth++;
     this.scopes.push(new Map());
     const cname = this.declare(s.variable, s.variable.name, "int");
-    this.out(`s16 ${cname} = (s16)i${n};`);
+    if (suspending) {
+      this.out(`static s16 ${cname};`);
+      this.out(`${cname} = (s16)i${n};`);
+    } else {
+      this.out(`s16 ${cname} = (s16)i${n};`);
+    }
     this.statements(s.body);
     this.scopes.pop();
     this.depth--;
     this.out("}");
+    if (suspending) {
+      this.depth--;
+      this.out("}");
+    }
   }
 
   // -- expressions --------------------------------------------------------
@@ -766,4 +774,4 @@ function emit(chunk, bindings, opts) {
   return new Emitter(bindings, opts).run(chunk);
 }
 
-module.exports = { emit };
+module.exports = { emit, WAIT_MARK };

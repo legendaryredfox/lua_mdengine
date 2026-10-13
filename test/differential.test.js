@@ -13,6 +13,22 @@ const skip = !(have("lua5.4") && have("gcc")) && "needs lua5.4 and gcc";
 
 // Lua prelude: log(n) prints n. C side: TBCE_LogParam prints "%d\n".
 const programs = {
+  waits_in_flow: `
+    local total = 0
+    for i = 1, 4 do
+      total = total + i
+      if i % 2 == 0 then wait(3) end
+    end
+    log(total)
+    local k = 0
+    while k < 3 do
+      k = k + 1
+      wait(1)
+      local sq = k * k
+      log(sq)
+    end
+    repeat k = k - 1 wait(2) until k == 0
+    log(k)`,
   waits: `
     local function twice(x) return x * 2 end
     local n = 1
