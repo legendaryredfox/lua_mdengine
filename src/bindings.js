@@ -106,6 +106,7 @@ const bindings = {
 // scene.change(s1) / scene.change_at(s1, x, y, DIR_LEFT) / scene.restart():
 // scene switching goes through the engine's own helpers (the scene id becomes a
 // script parameter there), so these only describe the call; the event makes it.
+const MOVES = { MOVE_HORIZONTAL: "horizontal", MOVE_VERTICAL: "vertical", MOVE_DIAGONAL: "diagonal" };
 const DIRS = { DIR_UP: "up", DIR_DOWN: "down", DIR_LEFT: "left", DIR_RIGHT: "right" };
 
 function sceneArg(em, e, name) {
@@ -141,6 +142,33 @@ Object.assign(bindings, {
       if (!dir) em.error(d, "scene.change_at direction must be DIR_UP, DIR_DOWN, DIR_LEFT or DIR_RIGHT");
       if (scene === null || x === null || y === null || !dir) return null;
       return { fn: "sceneSwitch", scene, x, y, dir };
+    },
+  },
+  // Blocking: the script suspends until the actor arrives. The engine helper
+  // actorMoveToScriptValues writes the whole resume/poll sequence.
+  "actor.move_to": {
+    params: ["actor", "int", "int", "int"],
+    returns: "void",
+    intrinsic(em, e, name) {
+      const n = e.arguments.length;
+      if (n < 4 || n > 5) return em.error(e, `${name} takes 4 or 5 arguments, got ${n}`), null;
+      if (em.fns.length) return em.error(e, `${name}() cannot be used inside a function`), null;
+      const h = e.arguments[0];
+      const handle = em.expr(h);
+      if (handle.type && handle.type !== "actor") em.error(h, `${name} argument 1 must be an actor, got ${handle.type}`);
+      const x = em.literalArg(e.arguments[1], `${name} x`);
+      const y = em.literalArg(e.arguments[2], `${name} y`);
+      const speed = em.literalArg(e.arguments[3], `${name} speed`);
+      let type = "horizontal";
+      if (n === 5) {
+        const t = e.arguments[4];
+        type = t.type === "Identifier" && MOVES[t.name];
+        if (!type) em.error(t, `${name} move type must be MOVE_HORIZONTAL, MOVE_VERTICAL or MOVE_DIAGONAL`);
+      }
+      if (speed !== null && speed < 1) em.error(e.arguments[3], `${name} speed must be at least 1`);
+      if (handle.type !== "actor" || x === null || y === null || speed === null || speed < 1 || !type) return null;
+      em.waits++; // needs the "can wait" event
+      return { fn: "actorMoveTo", actor: h.name, x, y, speed, type };
     },
   },
   "scene.restart": {

@@ -396,3 +396,27 @@ test("wait_seconds", () => {
   fails("wait_seconds(61)", /0\.\.60/);
   fails("local function f() wait_seconds(1) end\nf()", /cannot be used inside a function/);
 });
+
+test("actor.move_to is a blocking call marker", () => {
+  const r = transpile("actor.move_to(self, 100, -6, 2)\nactor.move_to(a1, 5, 5, 1, MOVE_DIAGONAL)", { actors });
+  assert.deepStrictEqual(r.diagnostics, []);
+  assert.strictEqual(r.waits, 2);
+  assert.deepStrictEqual(r.lines, [
+    '//@call {"fn":"actorMoveTo","actor":"self","x":100,"y":-6,"speed":2,"type":"horizontal"}',
+    '//@call {"fn":"actorMoveTo","actor":"a1","x":5,"y":5,"speed":1,"type":"diagonal"}',
+  ]);
+  const bad = (lua, re) => {
+    const x = transpile(lua, { actors });
+    assert.deepStrictEqual(x.lines, []);
+    assert.ok(x.diagnostics.some((d) => re.test(d.message)), JSON.stringify(x.diagnostics));
+  };
+  bad("actor.move_to(self, 1, 1)", /takes 4 or 5/);
+  bad("local n = 1\nactor.move_to(self, n, 1, 1)", /x must be an integer literal/);
+  bad("actor.move_to(self, 1, 1, 0)", /at least 1/);
+  bad("actor.move_to(self, 1, 1, 1, 7)", /move type must be/);
+  bad("actor.move_to(3, 1, 1, 1)", /must be an actor/);
+  bad("local function f() actor.move_to(self, 1, 1, 1) end", /cannot be used inside a function/);
+  // a loop containing move_to makes locals static
+  const loop = transpile("local k = 0\nwhile k < 2 do k = k + 1 actor.move_to(self, 9, 9, 1) end", { actors });
+  assert.ok(loop.lines.includes("static s16 k_1;"));
+});

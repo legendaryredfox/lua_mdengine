@@ -2007,12 +2007,17 @@ var require_emitter = __commonJS({
     var CTYPE = { int: "s16", bool: "bool", fix: "ff16" };
     var WAIT_MARK = "//@wait ";
     var WAIT_NAMES = /* @__PURE__ */ new Set(["wait", "wait_seconds"]);
+    var BLOCKING = /* @__PURE__ */ new Set(["actor.move_to"]);
     var CALL_MARK = "//@call ";
     function containsWait(_emitter, node) {
       if (Array.isArray(node)) return node.some((n) => containsWait(_emitter, n));
       if (!node || typeof node !== "object") return false;
       if (node.type === "FunctionDeclaration" || node.type === "FunctionExpression") return false;
-      if (node.type === "CallStatement" && node.expression.type === "CallExpression" && node.expression.base.type === "Identifier" && WAIT_NAMES.has(node.expression.base.name)) return true;
+      if (node.type === "CallStatement" && node.expression.type === "CallExpression") {
+        const b = node.expression.base;
+        if (b.type === "Identifier" && WAIT_NAMES.has(b.name)) return true;
+        if (b.type === "MemberExpression" && b.base.type === "Identifier" && b.indexer === "." && BLOCKING.has(`${b.base.name}.${b.identifier.name}`)) return true;
+      }
       for (const key of Object.keys(node)) {
         if (key === "loc" || key === "range") continue;
         if (containsWait(_emitter, node[key])) return true;
@@ -2804,6 +2809,7 @@ var require_bindings = __commonJS({
       "camera.shake": call("TBCE_CameraShake", ["bool", "bool", "int"], "void", CAM),
       "camera.stop_shake": call("TBCE_CameraStopShake", [], "void", CAM)
     };
+    var MOVES = { MOVE_HORIZONTAL: "horizontal", MOVE_VERTICAL: "vertical", MOVE_DIAGONAL: "diagonal" };
     var DIRS = { DIR_UP: "up", DIR_DOWN: "down", DIR_LEFT: "left", DIR_RIGHT: "right" };
     function sceneArg(em, e, name) {
       const r = em.expr(e.arguments[0]);
@@ -2837,6 +2843,33 @@ var require_bindings = __commonJS({
           if (!dir) em.error(d, "scene.change_at direction must be DIR_UP, DIR_DOWN, DIR_LEFT or DIR_RIGHT");
           if (scene === null || x === null || y === null || !dir) return null;
           return { fn: "sceneSwitch", scene, x, y, dir };
+        }
+      },
+      // Blocking: the script suspends until the actor arrives. The engine helper
+      // actorMoveToScriptValues writes the whole resume/poll sequence.
+      "actor.move_to": {
+        params: ["actor", "int", "int", "int"],
+        returns: "void",
+        intrinsic(em, e, name) {
+          const n = e.arguments.length;
+          if (n < 4 || n > 5) return em.error(e, `${name} takes 4 or 5 arguments, got ${n}`), null;
+          if (em.fns.length) return em.error(e, `${name}() cannot be used inside a function`), null;
+          const h = e.arguments[0];
+          const handle = em.expr(h);
+          if (handle.type && handle.type !== "actor") em.error(h, `${name} argument 1 must be an actor, got ${handle.type}`);
+          const x = em.literalArg(e.arguments[1], `${name} x`);
+          const y = em.literalArg(e.arguments[2], `${name} y`);
+          const speed = em.literalArg(e.arguments[3], `${name} speed`);
+          let type = "horizontal";
+          if (n === 5) {
+            const t = e.arguments[4];
+            type = t.type === "Identifier" && MOVES[t.name];
+            if (!type) em.error(t, `${name} move type must be MOVE_HORIZONTAL, MOVE_VERTICAL or MOVE_DIAGONAL`);
+          }
+          if (speed !== null && speed < 1) em.error(e.arguments[3], `${name} speed must be at least 1`);
+          if (handle.type !== "actor" || x === null || y === null || speed === null || speed < 1 || !type) return null;
+          em.waits++;
+          return { fn: "actorMoveTo", actor: h.name, x, y, speed, type };
         }
       },
       "scene.restart": {
@@ -3003,7 +3036,7 @@ var require_luaEvent = __commonJS({
         }
       ];
       const compile = (input, helpers) => {
-        const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression, sceneSwitchUsingScriptValues, sceneRestart } = helpers;
+        const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression, sceneSwitchUsingScriptValues, sceneRestart, actorMoveToScriptValues } = helpers;
         const code = String(input.code || "").trimEnd();
         if (!code) return;
         const globals = resolver(input, variableAccess);
@@ -3022,6 +3055,10 @@ var require_luaEvent = __commonJS({
         const num = (value) => ({ type: "number", value });
         const engineCall = (m) => {
           if (m.fn === "sceneRestart") return sceneRestart();
+          if (m.fn === "actorMoveTo") {
+            const id2 = m.actor === "self" ? "$self$" : input[m.actor];
+            return actorMoveToScriptValues(id2, num(m.x), num(m.y), m.type, m.speed, false, "pixels");
+          }
           if (m.fn === "sceneSwitch") {
             const at = m.x !== void 0;
             sceneSwitchUsingScriptValues(input.sceneId, num(at ? m.x : -1), num(at ? m.y : -1), at ? m.dir : "-1", false, false, "pixels");

@@ -20,7 +20,7 @@ function createLuaEvent({ id, name, canWait }) {
   ];
 
   const compile = (input, helpers) => {
-    const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression, sceneSwitchUsingScriptValues, sceneRestart } = helpers;
+    const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression, sceneSwitchUsingScriptValues, sceneRestart, actorMoveToScriptValues } = helpers;
 
     const code = String(input.code || "").trimEnd();
     if (!code) return;
@@ -47,6 +47,10 @@ function createLuaEvent({ id, name, canWait }) {
     const num = (value) => ({ type: "number", value });
     const engineCall = (m) => {
       if (m.fn === "sceneRestart") return sceneRestart();
+      if (m.fn === "actorMoveTo") {
+        const id = m.actor === "self" ? "$self$" : input[m.actor];
+        return actorMoveToScriptValues(id, num(m.x), num(m.y), m.type, m.speed, false, "pixels");
+      }
       if (m.fn === "sceneSwitch") {
         const at = m.x !== undefined;
         sceneSwitchUsingScriptValues(input.sceneId, num(at ? m.x : -1), num(at ? m.y : -1), at ? m.dir : "-1", false, false, "pixels");

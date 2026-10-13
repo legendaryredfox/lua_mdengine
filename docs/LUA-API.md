@@ -52,6 +52,7 @@ Types: `int` is a 16 bit signed integer, `fix` is 8.8 fixed point (`1.5`), `bool
 | `actor.set_frame(actor, int)` | `TBCE_ActorSpriteSetFrame` |  |
 | `actor.flip_x(actor, bool)` | `TBCE_ActorFlipX` |  |
 | `actor.flip_y(actor, bool)` | `TBCE_ActorFlipY` |  |
+| `actor.move_to(actor, int, int, int)` | engine helper call |  |
 
 ## camera
 
@@ -83,4 +84,5 @@ Types: `int` is a 16 bit signed integer, `fix` is 8.8 fixed point (`1.5`), `bool
 
 - `wait(frames)`: integer literal 0..3600, only in the "Lua Script (can wait)" event; allowed inside `if` and loops, not inside functions.
 - `wait_seconds(s)`: number literal 0..60 (e.g. `0.5`), same rules, uses the engine's time unit.
+- `actor.move_to(a, x, y, speed[, MOVE_*])` blocks like a wait (literals only; "can wait" event).
 - `--@c type name(type arg, ...)`: declare your own C function (types `s16`/`int`, `bool`, `ff16`; `void` return) and call it by name.

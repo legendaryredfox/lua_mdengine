@@ -142,3 +142,15 @@ end`,
   assert.deepStrictEqual(run(SETTLED), [1, 0]); // 10 s is about 600 frames, started near frame 100
   assert.deepStrictEqual(run(1000), [2, 1]);
 });
+
+test("emulator: actor.move_to blocks until the actor arrives", { skip, timeout: 700000 }, () => {
+  const run = build(
+    `if v2 == 0 then
+  actor.move_to(self, 100, 60, 2)
+  v1 = actor.get_x(self)
+  v2 = actor.get_y(self)
+end`,
+    { actor: true }
+  );
+  assert.deepStrictEqual(run(2500), [100, 60]);
+});
