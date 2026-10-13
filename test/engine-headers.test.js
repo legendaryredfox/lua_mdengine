@@ -71,3 +71,16 @@ test("camera bindings fail loudly without TBCE_NEEDS_CAMERA", { skip }, () => {
   assert.notStrictEqual(r.status, 0);
   assert.match(r.stderr, /camera\.reset\(\) needs TBCE_NEEDS_CAMERA/);
 });
+
+test("engine variables compile against real headers", { skip }, () => {
+  const dir = setup("");
+  const r = compileLua(dir, "var[2] = var[1] + 1\nif var[2] > 3 then var[0] = 0 end");
+  assert.strictEqual(r.status, 0, r.stderr);
+});
+
+test("engine variable index beyond TBCE_VARCOUNT fails the C build", { skip }, () => {
+  const dir = setup("#define TBCE_VARCOUNT 4");
+  const r = compileLua(dir, "var[9] = 1");
+  assert.notStrictEqual(r.status, 0);
+  assert.match(r.stderr, /var\[9\] is out of range/);
+});

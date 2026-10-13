@@ -2013,6 +2013,7 @@ var require_emitter = __commonJS({
         this.depth = 0;
         this.scopes = [];
         this.uid = 0;
+        this.varIndexes = /* @__PURE__ */ new Set();
       }
       // -- diagnostics --------------------------------------------------------
       error(node, message) {
@@ -2060,6 +2061,10 @@ var require_emitter = __commonJS({
         this.scopes.push(/* @__PURE__ */ new Map());
         this.statements(chunk.body);
         this.scopes.pop();
+        const asserts = [...this.varIndexes].sort((a, b) => a - b).map(
+          (n) => `_Static_assert(${n} < TBCE_VARCOUNT, "var[${n}] is out of range for this project");`
+        );
+        this.lines.unshift(...asserts);
         return { lines: this.lines, diagnostics: this.diagnostics };
       }
       statements(list) {
@@ -2105,8 +2110,15 @@ var require_emitter = __commonJS({
           return this.error(s, "multiple assignment is not supported");
         }
         const target = s.variables[0];
+        if (target.type === "IndexExpression") {
+          const g = this.engineVar(target);
+          const { code: code2, type: type2 } = this.expr(s.init[0]);
+          if (!g.type || !type2) return;
+          if (type2 !== "int") return this.error(s, "engine variables hold integers");
+          return this.out(`${g.code} = ${code2};`);
+        }
         if (target.type !== "Identifier") {
-          return this.error(s, "can only assign to a local variable");
+          return this.error(s, "can only assign to a local variable or var[N]");
         }
         const v = this.lookup(target.name);
         if (!v) return this.error(target, `unknown variable '${target.name}' (declare with local)`);
@@ -2217,6 +2229,8 @@ var require_emitter = __commonJS({
             }
             return { code: v.cname, type: v.type };
           }
+          case "IndexExpression":
+            return this.engineVar(e);
           case "UnaryExpression":
             return this.unary(e);
           case "BinaryExpression":
@@ -2235,6 +2249,21 @@ var require_emitter = __commonJS({
             this.error(e, `unsupported expression: ${e.type}`);
             return { code: "0", type: null };
         }
+      }
+      // var[N]: engine global variable N (TBCE_Variables[N], s16). N must be a
+      // non-negative integer literal so the range check happens at C compile time.
+      engineVar(e) {
+        if (e.base.type !== "Identifier" || e.base.name !== "var") {
+          this.error(e, "indexing is only supported as var[N] (engine variables)");
+          return bad();
+        }
+        const n = e.index;
+        if (n.type !== "NumericLiteral" || !Number.isInteger(n.value) || n.value < 0) {
+          this.error(e, "var[N] needs a non-negative integer literal");
+          return bad();
+        }
+        this.varIndexes.add(n.value);
+        return { code: `TBCE_Variables[${n.value}]`, type: "int" };
       }
       unary(e) {
         if (e.operator === "-" && e.argument.type === "NumericLiteral" && Number.isInteger(e.argument.value)) {

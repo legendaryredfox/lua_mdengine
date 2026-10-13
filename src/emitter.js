@@ -18,6 +18,7 @@ class Emitter {
     this.depth = 0;
     this.scopes = [];
     this.uid = 0;
+    this.varIndexes = new Set();
   }
 
   // -- diagnostics --------------------------------------------------------
@@ -76,6 +77,11 @@ class Emitter {
     this.scopes.push(new Map());
     this.statements(chunk.body);
     this.scopes.pop();
+    // Out-of-range index would corrupt RAM; TBCE_VARCOUNT is per project.
+    const asserts = [...this.varIndexes].sort((a, b) => a - b).map(
+      (n) => `_Static_assert(${n} < TBCE_VARCOUNT, "var[${n}] is out of range for this project");`
+    );
+    this.lines.unshift(...asserts);
     return { lines: this.lines, diagnostics: this.diagnostics };
   }
 
@@ -127,8 +133,15 @@ class Emitter {
       return this.error(s, "multiple assignment is not supported");
     }
     const target = s.variables[0];
+    if (target.type === "IndexExpression") {
+      const g = this.engineVar(target);
+      const { code, type } = this.expr(s.init[0]);
+      if (!g.type || !type) return;
+      if (type !== "int") return this.error(s, "engine variables hold integers");
+      return this.out(`${g.code} = ${code};`);
+    }
     if (target.type !== "Identifier") {
-      return this.error(s, "can only assign to a local variable");
+      return this.error(s, "can only assign to a local variable or var[N]");
     }
     const v = this.lookup(target.name);
     if (!v) return this.error(target, `unknown variable '${target.name}' (declare with local)`);
@@ -253,6 +266,8 @@ class Emitter {
         }
         return { code: v.cname, type: v.type };
       }
+      case "IndexExpression":
+        return this.engineVar(e);
       case "UnaryExpression":
         return this.unary(e);
       case "BinaryExpression":
@@ -271,6 +286,22 @@ class Emitter {
         this.error(e, `unsupported expression: ${e.type}`);
         return { code: "0", type: null };
     }
+  }
+
+  // var[N]: engine global variable N (TBCE_Variables[N], s16). N must be a
+  // non-negative integer literal so the range check happens at C compile time.
+  engineVar(e) {
+    if (e.base.type !== "Identifier" || e.base.name !== "var") {
+      this.error(e, "indexing is only supported as var[N] (engine variables)");
+      return bad();
+    }
+    const n = e.index;
+    if (n.type !== "NumericLiteral" || !Number.isInteger(n.value) || n.value < 0) {
+      this.error(e, "var[N] needs a non-negative integer literal");
+      return bad();
+    }
+    this.varIndexes.add(n.value);
+    return { code: `TBCE_Variables[${n.value}]`, type: "int" };
   }
 
   unary(e) {

@@ -112,3 +112,22 @@ test("negative literal folding and range", () => {
   assert.deepStrictEqual(ok("local a = -32768"), ["s16 a_1 = -32768;"]);
   fails("local a = -32769", /16 bits/);
 });
+
+test("engine variables var[N]", () => {
+  assert.deepStrictEqual(ok("var[3] = var[1] + 2\nif var[3] > 5 then var[0] = 0 end"), [
+    '_Static_assert(0 < TBCE_VARCOUNT, "var[0] is out of range for this project");',
+    '_Static_assert(1 < TBCE_VARCOUNT, "var[1] is out of range for this project");',
+    '_Static_assert(3 < TBCE_VARCOUNT, "var[3] is out of range for this project");',
+    "TBCE_Variables[3] = (s16)(TBCE_Variables[1] + 2);",
+    "if ((TBCE_Variables[3] > 5)) {",
+    "  TBCE_Variables[0] = 0;",
+    "}",
+  ]);
+});
+
+test("engine variable errors", () => {
+  fails("local i = 1\nvar[i] = 0", /non-negative integer literal/);
+  fails("var[-1] = 0", /non-negative integer literal/);
+  fails("var[1] = true", /engine variables hold integers/);
+  fails("local t = 1\nlocal x = t[1]", /only supported as var\[N\]/);
+});
