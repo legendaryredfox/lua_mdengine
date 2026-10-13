@@ -83,3 +83,16 @@ Candidate work (not started, scope to be confirmed with the owner):
 2. (Lua calling C done via `--@c` directives) Still open: shipping a user C library with the plugin; parsing real headers instead of one-line directives.
 3. Better diagnostics for C snippets (compile-check against the real TBCE headers with the engine's `m68k-elf-gcc`, the way `test/engine-headers.test.js` does).
 4. (verified) Plugin `engine/src/plugins/*.{c,h}` land in `src/plugins/` of the exported project and compile, but scene code does not include their headers: the event must emit prototypes itself.
+
+## Suspension design notes (milestone 6, not started)
+
+Read from `appData/engine/ScriptContext/TBCE_ScriptContext.{h,c}` (verified in source, not yet seen in a real export):
+
+- A script is `bool cb(TBCE_ScriptContext* ctx)`; returning `true` means finished (`pc` reset to 0), `false` means call me again next frame.
+- State lives in the context: `pc` (resume point), `waitCounter` (frames, decremented by the engine before the callback runs again), `helperPC[]`/`depth` for nested script calls, `self`, `overlapping`.
+- `scene_N_start()` is a plain `void` function (seen in a real export), so waits only make sense in async scripts (actor/trigger/thread/timer/update), which use the callback form.
+- Helper names seen via `Object.keys(helpers)`: `getNextLabel`, `labelPreDefine`, `labelDefine`, `labelGoto`, `wait`. The engine's own compiler therefore numbers resume points itself.
+
+Plan: split a Lua script at top-level `wait(n)` calls (statement level only, not inside loops at first). Segment k becomes a `case` guarded by `ctx->pc`; locals that live across a wait become `static` in the callback (shared across instances: document). The Lua event must call the engine helper `wait` between raw segments instead of inventing its own `pc` numbers.
+
+Blocked on: one real export of a stock `wait` event inside an actor script (to see exact C: `switch (ctx->pc)`, macros, how `wait` helper formats). Needs a running Steam client for `md-engine export:source`.
