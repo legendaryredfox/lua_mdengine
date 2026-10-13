@@ -1,5 +1,5 @@
 // End-to-end check against the real MD Engine, headless via xvfb.
-//   node tools/e2e.js <script.lua|script.c> [v1=7 v2=12 ...] [--plugin <dir> ...] [--build]
+//   node tools/e2e.js <script.lua|script.c> [v1=7 a1=<actor id> s1=<scene id> ...] [--plugin <dir> ...] [--project <dir>] [--actor] [--build]
 // Copies a test project into a temp dir, links plugin/ as plugins/lua, puts the
 // Lua file in the first scene's start script, runs `md-engine export:source`
 // and prints the generated scene_start function. With --build it also runs
@@ -13,17 +13,19 @@ const { spawnSync } = require("node:child_process");
 const root = path.join(__dirname, "..");
 const args = process.argv.slice(2);
 const build = args.includes("--build");
-const luaFile = args.find((a, i) => (a.endsWith(".lua") || a.endsWith(".c")) && args[i - 1] !== "--plugin");
+const luaFile = args.find((a, i) => (a.endsWith(".lua") || a.endsWith(".c")) && args[i - 1] !== "--plugin" && args[i - 1] !== "--project");
 if (!luaFile) {
   console.error("usage: node tools/e2e.js <script.lua|script.c> [v1=7 ...] [--build]");
   process.exit(2);
 }
 const extraPlugins = args.flatMap((a, i) => (args[i - 1] === "--plugin" ? [path.resolve(a)] : []));
-const vars = Object.fromEntries(args.filter((a) => /^v\d=/.test(a)).map((a) => a.split("=")));
+const vars = Object.fromEntries(args.filter((a) => /^[vas]\d=/.test(a)).map((a) => a.split("=")));
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "luamd-e2e-"));
 const proj = path.join(tmp, "proj");
-fs.cpSync(path.join(os.homedir(), "development/games/md_engine/test_platformer"), proj, { recursive: true });
+const pi = args.indexOf("--project");
+const source = pi >= 0 ? path.resolve(args[pi + 1]) : path.join(os.homedir(), "development/games/md_engine/test_platformer");
+fs.cpSync(source, proj, { recursive: true });
 fs.rmSync(path.join(proj, "plugins"), { recursive: true, force: true });
 fs.mkdirSync(path.join(proj, "plugins"));
 fs.symlinkSync(path.join(root, "plugin"), path.join(proj, "plugins/lua"));
@@ -34,7 +36,7 @@ const scene = JSON.parse(fs.readFileSync(scenePath, "utf8"));
 // --actor puts the script in the player's update script (async callback form).
 const event = {
     command: luaFile.endsWith(".c") ? "PLUGIN_C_SCRIPT" : args.includes("--actor") ? "PLUGIN_LUA_SCRIPT_ASYNC" : "PLUGIN_LUA_SCRIPT",
-    args: { code: fs.readFileSync(luaFile, "utf8"), ...vars },
+    args: { code: fs.readFileSync(luaFile, "utf8"), ...vars, ...(vars.s1 ? { sceneId: vars.s1 } : {}) },
     id: "11111111-2222-3333-4444-555555555555",
   };
 if (args.includes("--actor")) {
@@ -67,7 +69,7 @@ if (args.includes("--actor")) {
   console.log(actors.match(/bool actor_0_update[\s\S]*?\n}\n/)[0]);
 } else {
   const scenes = fs.readFileSync(path.join(out, "src/game/scenes/scene_1.c"), "utf8");
-  console.log(scenes.match(/void scene_1_start\(\)[\s\S]*?\n}\n/)[0]);
+  console.log(scenes.match(/void scene_1_start\([^)]*\)[\s\S]*?\n}\n/)[0]);
 }
 
 if (build) {

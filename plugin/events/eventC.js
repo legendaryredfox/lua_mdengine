@@ -91,7 +91,29 @@ var require_varFields = __commonJS({
       if (name2 === "self") return actorExpression("$self$");
       return ACTOR_SLOTS.includes(name2) && input[name2] ? actorExpression(input[name2]) : null;
     };
-    module2.exports = { VAR_SLOTS, varFields: varFields2, resolver: resolver2, ACTOR_SLOTS, actorFields, actorResolver };
+    var SCENE_SLOTS = ["s1"];
+    var sceneFields = (lang) => [
+      {
+        key: "sceneId",
+        label: `${lang} scene s1`,
+        description: `Scene that ${lang} code names 's1' (scene.change(s1))`,
+        type: "scene",
+        defaultValue: "LAST_SCENE",
+        width: "50%"
+      }
+    ];
+    var sceneResolver = (input) => (name2) => name2 === "s1" && !!input.sceneId;
+    module2.exports = {
+      SCENE_SLOTS,
+      sceneFields,
+      sceneResolver,
+      VAR_SLOTS,
+      varFields: varFields2,
+      resolver: resolver2,
+      ACTOR_SLOTS,
+      actorFields,
+      actorResolver
+    };
   }
 });
 

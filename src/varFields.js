@@ -38,4 +38,23 @@ const actorResolver = (input, actorExpression) => (name) => {
   return ACTOR_SLOTS.includes(name) && input[name] ? actorExpression(input[name]) : null;
 };
 
-module.exports = { VAR_SLOTS, varFields, resolver, ACTOR_SLOTS, actorFields, actorResolver };
+// One scene picker, Lua name `s1`. The field key must be exactly `sceneId`:
+// the build only registers scene references (and turns them into script
+// parameters) for that key; any other key silently resolves to scene 0.
+const SCENE_SLOTS = ["s1"];
+
+const sceneFields = (lang) => [
+  {
+    key: "sceneId",
+    label: `${lang} scene s1`,
+    description: `Scene that ${lang} code names 's1' (scene.change(s1))`,
+    type: "scene",
+    defaultValue: "LAST_SCENE",
+    width: "50%",
+  },
+];
+
+const sceneResolver = (input) => (name) => name === "s1" && !!input.sceneId;
+
+module.exports = {
+  SCENE_SLOTS, sceneFields, sceneResolver, VAR_SLOTS, varFields, resolver, ACTOR_SLOTS, actorFields, actorResolver };

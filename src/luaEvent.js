@@ -1,5 +1,5 @@
 const { transpile } = require("./transpile");
-const { varFields, resolver, actorFields, actorResolver } = require("./varFields");
+const { varFields, resolver, actorFields, actorResolver, sceneFields, sceneResolver } = require("./varFields");
 
 // Builds a Lua Script event. canWait events are marked asyncEvent so the
 // engine compiles the surrounding script as a resumable callback; only those
@@ -8,6 +8,7 @@ function createLuaEvent({ id, name, canWait }) {
   const fields = [
     ...varFields("Lua"),
     ...actorFields("Lua"),
+    ...sceneFields("Lua"),
     {
       key: "code",
       label: "Lua code",
@@ -19,14 +20,14 @@ function createLuaEvent({ id, name, canWait }) {
   ];
 
   const compile = (input, helpers) => {
-    const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression } = helpers;
+    const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression, sceneSwitchUsingScriptValues, sceneRestart } = helpers;
 
     const code = String(input.code || "").trimEnd();
     if (!code) return;
 
     const globals = resolver(input, variableAccess);
     const actors = actorResolver(input, actorExpression);
-    const result = transpile(code, { globals, actors });
+    const result = transpile(code, { globals, actors, scenes: sceneResolver(input) });
     const suspended = result.waits > 0;
     if (suspended && !canWait && result.lines.length) {
       warnings(`${name}: wait() needs the "Lua Script (can wait)" event`);
@@ -42,6 +43,16 @@ function createLuaEvent({ id, name, canWait }) {
     // TBCE_ prefix: "NEEDS_CAMERA" -> #define TBCE_NEEDS_CAMERA 1).
     for (const macro of result.requires || []) registerCDefine(macro.replace(/^TBCE_/, ""));
 
+    // Engine helper calls the Lua code asked for (see CALL_MARK in the emitter).
+    const num = (value) => ({ type: "number", value });
+    const engineCall = (m) => {
+      if (m.fn === "sceneRestart") return sceneRestart();
+      if (m.fn === "sceneSwitch") {
+        const at = m.x !== undefined;
+        sceneSwitchUsingScriptValues(input.sceneId, num(at ? m.x : -1), num(at ? m.y : -1), at ? m.dir : "-1", false, false, "pixels");
+      }
+    };
+
     cmnt("Lua Script");
     startLine();
     // One block keeps Lua locals out of the surrounding callback. Waits stay
@@ -49,10 +60,15 @@ function createLuaEvent({ id, name, canWait }) {
     // jumping to a label inside a nested block (locals are static for that).
     emitStmt(stmtRaw("{"));
     for (const line of result.lines) {
-      const m = /^\s*\/\/@wait (\d+)$/.exec(line);
-      if (m) {
+      const w = /^\s*\/\/@wait (\d+)$/.exec(line);
+      const c = /^\s*\/\/@call (.*)$/.exec(line);
+      if (w) {
         endLine(true);
-        wait({ type: "number", value: Number(m[1]) }, "frames");
+        wait({ type: "number", value: Number(w[1]) }, "frames");
+        startLine();
+      } else if (c) {
+        endLine(true);
+        engineCall(JSON.parse(c[1]));
         startLine();
       } else {
         emitStmt(stmtRaw("  " + line));

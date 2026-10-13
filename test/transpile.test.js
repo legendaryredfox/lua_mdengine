@@ -344,3 +344,30 @@ test("requires is reported for calls used as expressions", () => {
   const r = transpile("local v = actor.get_velocity_x(self)", { actors });
   assert.deepStrictEqual(r.requires, ["TBCE_NEEDS_PHYSICS"]);
 });
+
+const scenes = (n) => n === "s1";
+
+test("scene bindings become call markers", () => {
+  const r = transpile("scene.change(s1)\nscene.change_at(s1, 5, -6, DIR_LEFT)\nscene.restart()", { scenes });
+  assert.deepStrictEqual(r.diagnostics, []);
+  assert.deepStrictEqual(r.lines, [
+    '//@call {"fn":"sceneSwitch","scene":"s1"}',
+    '//@call {"fn":"sceneSwitch","scene":"s1","x":5,"y":-6,"dir":"left"}',
+    '//@call {"fn":"sceneRestart"}',
+  ]);
+});
+
+test("scene binding errors", () => {
+  const bad = (lua, re) => {
+    const r = transpile(lua, { scenes });
+    assert.deepStrictEqual(r.lines, []);
+    assert.ok(r.diagnostics.some((d) => re.test(d.message)), JSON.stringify(r.diagnostics));
+  };
+  bad("scene.change(1)", /must be a scene/);
+  bad("scene.change(s3)", /unknown variable 's3'/);
+  bad("local n = 1\nscene.change_at(s1, n, 0, DIR_UP)", /x must be an integer literal/);
+  bad("scene.change_at(s1, 0, 0, 3)", /direction must be DIR_UP/);
+  bad("scene.restart(1)", /takes no arguments/);
+  bad("local s = s1", /scenes cannot be stored/);
+  bad("local x = scene.restart()", /returns no value/);
+});

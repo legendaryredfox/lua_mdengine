@@ -2006,6 +2006,7 @@ var require_emitter = __commonJS({
     var FIX_SHIFT = 8;
     var CTYPE = { int: "s16", bool: "bool", fix: "ff16" };
     var WAIT_MARK = "//@wait ";
+    var CALL_MARK = "//@call ";
     function containsWait(_emitter, node) {
       if (Array.isArray(node)) return node.some((n) => containsWait(_emitter, n));
       if (!node || typeof node !== "object") return false;
@@ -2027,6 +2028,7 @@ var require_emitter = __commonJS({
         this.globals = opts.globals || (() => null);
         this.actors = opts.actors || (() => null);
         this.constants = opts.constants || {};
+        this.scenes = opts.scenes || (() => false);
         this.diagnostics = [];
         this.lines = [];
         this.depth = 0;
@@ -2093,6 +2095,20 @@ var require_emitter = __commonJS({
         this.lines.unshift(...this.protos);
         return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires], waits: this.waits };
       }
+      // Compile-time integer literal argument (optionally negated), or null + error.
+      literalArg(node, what) {
+        let n = node;
+        let sign = 1;
+        if (n.type === "UnaryExpression" && n.operator === "-") {
+          sign = -1;
+          n = n.argument;
+        }
+        if (n.type !== "NumericLiteral" || isFloatRaw(n.raw)) {
+          this.error(node, `${what} must be an integer literal`);
+          return null;
+        }
+        return sign * n.value;
+      }
       // wait(n) as a statement (not shadowed by a local of that name).
       isWait(st) {
         return st.type === "CallStatement" && st.expression.type === "CallExpression" && st.expression.base.type === "Identifier" && st.expression.base.name === "wait" && !this.lookup("wait");
@@ -2146,7 +2162,9 @@ var require_emitter = __commonJS({
         s.variables.forEach((v, i) => {
           const { code, type } = inits[i];
           if (!type) return;
-          if (type === "actor") return this.error(v, "actors cannot be stored in variables; pass self / a1..a4 directly");
+          if (type === "actor" || type === "scene") {
+            return this.error(v, `${type}s cannot be stored in variables; pass the handle directly`);
+          }
           const cname = this.declare(v, v.name, type);
           if (this.suspend && !this.fns.length) {
             this.out(`static ${CTYPE[type]} ${cname};`);
@@ -2267,6 +2285,7 @@ var require_emitter = __commonJS({
       callStatement(s) {
         const r = this.call(s.expression);
         if (!r) return;
+        if (r.marker) return this.out(`${CALL_MARK}${JSON.stringify(r.marker)}`);
         if (r.requires) {
           this.requires.add(r.requires);
           this.out(`#ifndef ${r.requires}`);
@@ -2391,6 +2410,7 @@ var require_emitter = __commonJS({
             if (!v) {
               const actor = this.actor(e.name);
               if (actor) return { code: actor, type: "actor" };
+              if (this.scenes(e.name)) return { code: e.name, type: "scene" };
             }
             if (!v) {
               this.error(e, `unknown variable '${e.name}'`);
@@ -2625,6 +2645,10 @@ var require_emitter = __commonJS({
           this.error(e, `unknown function '${name || "?"}' (no binding)`);
           return null;
         }
+        if (binding.intrinsic) {
+          const marker = binding.intrinsic(this, e, name);
+          return marker ? { code: "", type: "void", marker, name } : null;
+        }
         if (e.arguments.length !== binding.params.length) {
           this.error(e, `${name} takes ${binding.params.length} argument(s), got ${e.arguments.length}`);
           return null;
@@ -2672,7 +2696,7 @@ var require_emitter = __commonJS({
     function emit(chunk, bindings, opts) {
       return new Emitter(bindings, opts).run(chunk);
     }
-    module2.exports = { emit, WAIT_MARK };
+    module2.exports = { emit, WAIT_MARK, CALL_MARK };
   }
 });
 
@@ -2748,6 +2772,50 @@ var require_bindings = __commonJS({
       "camera.shake": call("TBCE_CameraShake", ["bool", "bool", "int"], "void", CAM),
       "camera.stop_shake": call("TBCE_CameraStopShake", [], "void", CAM)
     };
+    var DIRS = { DIR_UP: "up", DIR_DOWN: "down", DIR_LEFT: "left", DIR_RIGHT: "right" };
+    function sceneArg(em, e, name) {
+      const r = em.expr(e.arguments[0]);
+      if (!r.type) return null;
+      if (r.type !== "scene") {
+        em.error(e.arguments[0], `${name} argument 1 must be a scene (s1), got ${r.type}`);
+        return null;
+      }
+      return r.code;
+    }
+    Object.assign(bindings, {
+      "scene.change": {
+        params: ["scene"],
+        returns: "void",
+        intrinsic(em, e, name) {
+          if (e.arguments.length !== 1) return em.error(e, `${name} takes 1 argument, got ${e.arguments.length}`), null;
+          const scene = sceneArg(em, e, name);
+          return scene && { fn: "sceneSwitch", scene };
+        }
+      },
+      "scene.change_at": {
+        params: ["scene", "int", "int", "int"],
+        returns: "void",
+        intrinsic(em, e, name) {
+          if (e.arguments.length !== 4) return em.error(e, `${name} takes 4 arguments, got ${e.arguments.length}`), null;
+          const scene = sceneArg(em, e, name);
+          const x = em.literalArg(e.arguments[1], "scene.change_at x");
+          const y = em.literalArg(e.arguments[2], "scene.change_at y");
+          const d = e.arguments[3];
+          const dir = d.type === "Identifier" && DIRS[d.name];
+          if (!dir) em.error(d, "scene.change_at direction must be DIR_UP, DIR_DOWN, DIR_LEFT or DIR_RIGHT");
+          if (scene === null || x === null || y === null || !dir) return null;
+          return { fn: "sceneSwitch", scene, x, y, dir };
+        }
+      },
+      "scene.restart": {
+        params: [],
+        returns: "void",
+        intrinsic(em, e, name) {
+          if (e.arguments.length) return em.error(e, `${name} takes no arguments`), null;
+          return { fn: "sceneRestart" };
+        }
+      }
+    });
     module2.exports = { bindings, constants };
   }
 });
@@ -2821,7 +2889,7 @@ var require_transpile = __commonJS({
           diagnostics: [{ severity: "error", ...parsed.error }]
         };
       }
-      const result = emit(parsed.ast, merged, { globals: opts.globals, actors: opts.actors, constants, prefix: opts.prefix });
+      const result = emit(parsed.ast, merged, { globals: opts.globals, actors: opts.actors, scenes: opts.scenes, constants, prefix: opts.prefix });
       if (result.diagnostics.some((d) => d.severity === "error")) {
         result.lines = [];
       }
@@ -2857,7 +2925,29 @@ var require_varFields = __commonJS({
       if (name === "self") return actorExpression("$self$");
       return ACTOR_SLOTS.includes(name) && input[name] ? actorExpression(input[name]) : null;
     };
-    module2.exports = { VAR_SLOTS, varFields, resolver, ACTOR_SLOTS, actorFields, actorResolver };
+    var SCENE_SLOTS = ["s1"];
+    var sceneFields = (lang) => [
+      {
+        key: "sceneId",
+        label: `${lang} scene s1`,
+        description: `Scene that ${lang} code names 's1' (scene.change(s1))`,
+        type: "scene",
+        defaultValue: "LAST_SCENE",
+        width: "50%"
+      }
+    ];
+    var sceneResolver = (input) => (name) => name === "s1" && !!input.sceneId;
+    module2.exports = {
+      SCENE_SLOTS,
+      sceneFields,
+      sceneResolver,
+      VAR_SLOTS,
+      varFields,
+      resolver,
+      ACTOR_SLOTS,
+      actorFields,
+      actorResolver
+    };
   }
 });
 
@@ -2865,11 +2955,12 @@ var require_varFields = __commonJS({
 var require_luaEvent = __commonJS({
   "src/luaEvent.js"(exports2, module2) {
     var { transpile } = require_transpile();
-    var { varFields, resolver, actorFields, actorResolver } = require_varFields();
+    var { varFields, resolver, actorFields, actorResolver, sceneFields, sceneResolver } = require_varFields();
     function createLuaEvent2({ id, name, canWait }) {
       const fields = [
         ...varFields("Lua"),
         ...actorFields("Lua"),
+        ...sceneFields("Lua"),
         {
           key: "code",
           label: "Lua code",
@@ -2880,12 +2971,12 @@ var require_luaEvent = __commonJS({
         }
       ];
       const compile = (input, helpers) => {
-        const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression } = helpers;
+        const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression, sceneSwitchUsingScriptValues, sceneRestart } = helpers;
         const code = String(input.code || "").trimEnd();
         if (!code) return;
         const globals = resolver(input, variableAccess);
         const actors = actorResolver(input, actorExpression);
-        const result = transpile(code, { globals, actors });
+        const result = transpile(code, { globals, actors, scenes: sceneResolver(input) });
         const suspended = result.waits > 0;
         if (suspended && !canWait && result.lines.length) {
           warnings(`${name}: wait() needs the "Lua Script (can wait)" event`);
@@ -2896,14 +2987,27 @@ var require_luaEvent = __commonJS({
         }
         if (!result.lines.length) return;
         for (const macro of result.requires || []) registerCDefine(macro.replace(/^TBCE_/, ""));
+        const num = (value) => ({ type: "number", value });
+        const engineCall = (m) => {
+          if (m.fn === "sceneRestart") return sceneRestart();
+          if (m.fn === "sceneSwitch") {
+            const at = m.x !== void 0;
+            sceneSwitchUsingScriptValues(input.sceneId, num(at ? m.x : -1), num(at ? m.y : -1), at ? m.dir : "-1", false, false, "pixels");
+          }
+        };
         cmnt("Lua Script");
         startLine();
         emitStmt(stmtRaw("{"));
         for (const line of result.lines) {
-          const m = /^\s*\/\/@wait (\d+)$/.exec(line);
-          if (m) {
+          const w = /^\s*\/\/@wait (\d+)$/.exec(line);
+          const c = /^\s*\/\/@call (.*)$/.exec(line);
+          if (w) {
             endLine(true);
-            wait({ type: "number", value: Number(m[1]) }, "frames");
+            wait({ type: "number", value: Number(w[1]) }, "frames");
+            startLine();
+          } else if (c) {
+            endLine(true);
+            engineCall(JSON.parse(c[1]));
             startLine();
           } else {
             emitStmt(stmtRaw("  " + line));

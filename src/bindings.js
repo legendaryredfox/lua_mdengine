@@ -79,4 +79,54 @@ const bindings = {
   "camera.stop_shake": call("TBCE_CameraStopShake", [], "void", CAM),
 };
 
+// scene.change(s1) / scene.change_at(s1, x, y, DIR_LEFT) / scene.restart():
+// scene switching goes through the engine's own helpers (the scene id becomes a
+// script parameter there), so these only describe the call; the event makes it.
+const DIRS = { DIR_UP: "up", DIR_DOWN: "down", DIR_LEFT: "left", DIR_RIGHT: "right" };
+
+function sceneArg(em, e, name) {
+  const r = em.expr(e.arguments[0]);
+  if (!r.type) return null;
+  if (r.type !== "scene") {
+    em.error(e.arguments[0], `${name} argument 1 must be a scene (s1), got ${r.type}`);
+    return null;
+  }
+  return r.code;
+}
+
+Object.assign(bindings, {
+  "scene.change": {
+    params: ["scene"],
+    returns: "void",
+    intrinsic(em, e, name) {
+      if (e.arguments.length !== 1) return em.error(e, `${name} takes 1 argument, got ${e.arguments.length}`), null;
+      const scene = sceneArg(em, e, name);
+      return scene && { fn: "sceneSwitch", scene };
+    },
+  },
+  "scene.change_at": {
+    params: ["scene", "int", "int", "int"],
+    returns: "void",
+    intrinsic(em, e, name) {
+      if (e.arguments.length !== 4) return em.error(e, `${name} takes 4 arguments, got ${e.arguments.length}`), null;
+      const scene = sceneArg(em, e, name);
+      const x = em.literalArg(e.arguments[1], "scene.change_at x");
+      const y = em.literalArg(e.arguments[2], "scene.change_at y");
+      const d = e.arguments[3];
+      const dir = d.type === "Identifier" && DIRS[d.name];
+      if (!dir) em.error(d, "scene.change_at direction must be DIR_UP, DIR_DOWN, DIR_LEFT or DIR_RIGHT");
+      if (scene === null || x === null || y === null || !dir) return null;
+      return { fn: "sceneSwitch", scene, x, y, dir };
+    },
+  },
+  "scene.restart": {
+    params: [],
+    returns: "void",
+    intrinsic(em, e, name) {
+      if (e.arguments.length) return em.error(e, `${name} takes no arguments`), null;
+      return { fn: "sceneRestart" };
+    },
+  },
+});
+
 module.exports = { bindings, constants };

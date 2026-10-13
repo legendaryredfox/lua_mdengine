@@ -11,6 +11,8 @@ const CTYPE = { int: "s16", bool: "bool", fix: "ff16" };
 
 // Marker line the event turns into the engine's wait helper call.
 const WAIT_MARK = "//@wait ";
+// Marker line for an engine helper call made by the event: JSON {fn, ...}.
+const CALL_MARK = "//@call ";
 
 // Does this AST subtree call wait() (outside nested function bodies)?
 function containsWait(_emitter, node) {
@@ -44,6 +46,8 @@ class Emitter {
     // opts.actors(name) -> C expression of an actor pointer, or null.
     this.actors = opts.actors || (() => null);
     this.constants = opts.constants || {};
+    // opts.scenes(name) -> true when scene picker `name` (s1, s2) has a scene.
+    this.scenes = opts.scenes || (() => false);
     this.diagnostics = [];
     this.lines = [];
     this.depth = 0;
@@ -128,6 +132,21 @@ class Emitter {
     return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires], waits: this.waits };
   }
 
+  // Compile-time integer literal argument (optionally negated), or null + error.
+  literalArg(node, what) {
+    let n = node;
+    let sign = 1;
+    if (n.type === "UnaryExpression" && n.operator === "-") {
+      sign = -1;
+      n = n.argument;
+    }
+    if (n.type !== "NumericLiteral" || isFloatRaw(n.raw)) {
+      this.error(node, `${what} must be an integer literal`);
+      return null;
+    }
+    return sign * n.value;
+  }
+
   // wait(n) as a statement (not shadowed by a local of that name).
   isWait(st) {
     return (
@@ -193,7 +212,9 @@ class Emitter {
     s.variables.forEach((v, i) => {
       const { code, type } = inits[i];
       if (!type) return;
-      if (type === "actor") return this.error(v, "actors cannot be stored in variables; pass self / a1..a4 directly");
+      if (type === "actor" || type === "scene") {
+        return this.error(v, `${type}s cannot be stored in variables; pass the handle directly`);
+      }
       const cname = this.declare(v, v.name, type);
       if (this.suspend && !this.fns.length) {
         // Must survive the callback returning at a wait: static storage.
@@ -325,6 +346,7 @@ class Emitter {
   callStatement(s) {
     const r = this.call(s.expression);
     if (!r) return;
+    if (r.marker) return this.out(`${CALL_MARK}${JSON.stringify(r.marker)}`);
     // Engine module compiled out unless the project enables it: fail the C
     // build with a clear message instead of an implicit declaration error.
     if (r.requires) {
@@ -465,6 +487,7 @@ class Emitter {
         if (!v) {
           const actor = this.actor(e.name);
           if (actor) return { code: actor, type: "actor" };
+          if (this.scenes(e.name)) return { code: e.name, type: "scene" };
         }
         if (!v) {
           this.error(e, `unknown variable '${e.name}'`);
@@ -718,6 +741,10 @@ class Emitter {
       this.error(e, `unknown function '${name || "?"}' (no binding)`);
       return null;
     }
+    if (binding.intrinsic) {
+      const marker = binding.intrinsic(this, e, name);
+      return marker ? { code: "", type: "void", marker, name } : null;
+    }
     if (e.arguments.length !== binding.params.length) {
       this.error(e, `${name} takes ${binding.params.length} argument(s), got ${e.arguments.length}`);
       return null;
@@ -774,4 +801,4 @@ function emit(chunk, bindings, opts) {
   return new Emitter(bindings, opts).run(chunk);
 }
 
-module.exports = { emit, WAIT_MARK };
+module.exports = { emit, WAIT_MARK, CALL_MARK };
