@@ -117,9 +117,39 @@ var require_varFields = __commonJS({
   }
 });
 
+// src/cmodules.js
+var require_cmodules = __commonJS({
+  "src/cmodules.js"(exports2, module2) {
+    var PREFIXES = [
+      ["TBCE_Camera", "NEEDS_CAMERA"],
+      ["TBCE_Timer", "NEEDS_TIMERS"],
+      ["TBCE_Tween", "NEEDS_TWEENS"],
+      ["TBCE_Thread", "NEEDS_THREADS"],
+      ["TBCE_Particle", "NEEDS_PARTICLES"],
+      ["TBCE_Projectile", "NEEDS_PROJECTILES"],
+      ["TBCE_Pathfind", "NEEDS_PATHFINDING"],
+      ["TBCE_Array", "NEEDS_ARRAYS"],
+      ["TBCE_Physics", "NEEDS_PHYSICS"]
+    ];
+    function stripNonCode(code) {
+      return code.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, (m) => m.replace(/[^\n]/g, " "));
+    }
+    function usedModules2(code) {
+      const names = stripNonCode(code).match(/\bTBCE_[A-Za-z0-9_]+/g) || [];
+      const found = /* @__PURE__ */ new Set();
+      for (const name2 of names) {
+        for (const [prefix, define] of PREFIXES) if (name2.startsWith(prefix)) found.add(define);
+      }
+      return [...found].sort();
+    }
+    module2.exports = { usedModules: usedModules2, stripNonCode };
+  }
+});
+
 // src/eventC.js
 var { substituteVars } = require_cvars();
 var { varFields, resolver } = require_varFields();
+var { usedModules } = require_cmodules();
 var id = "PLUGIN_C_SCRIPT";
 var groups = ["EVENT_GROUP_PLUGINS"];
 var name = "C Script";
@@ -136,13 +166,14 @@ var fields = [
   }
 ];
 var compile = (input, helpers) => {
-  const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess } = helpers;
+  const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine } = helpers;
   const source = String(input.code || "").trimEnd();
   if (!source) return;
   const { code, unresolved } = substituteVars(source, resolver(input, variableAccess));
   for (const v of unresolved) {
     warnings(`C Script: '${v}' is used but no variable is picked for it`);
   }
+  for (const define of usedModules(code)) registerCDefine(define);
   cmnt("C Script");
   startLine();
   emitStmt(stmtRaw("{"));

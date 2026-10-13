@@ -32,6 +32,7 @@ test("event compile emits a wrapped block and warns", () => {
     stmtRaw: (s) => s,
     warnings: (m) => out.push("WARN " + m),
     variableAccess: (id) => `TBCE_Variables[${id}]`,
+    registerCDefine: (d) => out.push("DEFINE " + d),
   };
   compile({ code: "v1 = v2 + 1;\nv3 = 0;", v1: "4", v2: "5" }, helpers);
   assert.deepStrictEqual(out, [
@@ -41,4 +42,22 @@ test("event compile emits a wrapped block and warns", () => {
     "  v3 = 0;",
     "}",
   ]);
+});
+
+test("usedModules finds engine modules from API names", () => {
+  const { usedModules } = require("../src/cmodules");
+  assert.deepStrictEqual(usedModules("TBCE_CameraShake(1,0,2); TBCE_TimerStart(0); TBCE_Variables[0] = 1;"), ["NEEDS_CAMERA", "NEEDS_TIMERS"]);
+  assert.deepStrictEqual(usedModules('// TBCE_CameraReset();\n/* TBCE_TweenStart */ puts("TBCE_Physics");'), []);
+  assert.deepStrictEqual(usedModules("x = TBCE_ActorHide;"), []);
+});
+
+test("C event registers the modules it uses", () => {
+  const { compile } = require("../src/eventC");
+  const out = [];
+  const helpers = {
+    cmnt: () => {}, startLine: () => {}, endLine: () => {}, emitStmt: () => {}, stmtRaw: (s) => s,
+    warnings: () => {}, variableAccess: () => "", registerCDefine: (d) => out.push(d),
+  };
+  compile({ code: "TBCE_CameraReset();" }, helpers);
+  assert.deepStrictEqual(out, ["NEEDS_CAMERA"]);
 });

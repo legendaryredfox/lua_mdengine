@@ -1,5 +1,6 @@
 const { substituteVars } = require("./cvars");
 const { varFields, resolver } = require("./varFields");
+const { usedModules } = require("./cmodules");
 
 const id = "PLUGIN_C_SCRIPT";
 const groups = ["EVENT_GROUP_PLUGINS"];
@@ -19,7 +20,7 @@ const fields = [
 ];
 
 const compile = (input, helpers) => {
-  const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess } = helpers;
+  const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine } = helpers;
 
   const source = String(input.code || "").trimEnd();
   if (!source) return;
@@ -28,6 +29,9 @@ const compile = (input, helpers) => {
   for (const v of unresolved) {
     warnings(`C Script: '${v}' is used but no variable is picked for it`);
   }
+
+  // Switch on the engine modules the snippet calls into.
+  for (const define of usedModules(code)) registerCDefine(define);
 
   cmnt("C Script");
   startLine();

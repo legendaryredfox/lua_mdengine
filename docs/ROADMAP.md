@@ -86,7 +86,7 @@ Added 2026-10-13 by the owner: give the engine real C coding capabilities, not o
 
 Candidate work (not started, scope to be confirmed with the owner):
 
-1. (done, unit-tested only; e2e pending a running Steam) `PLUGIN_C_SCRIPT` event (`src/eventC.js`): C code with the same `v1`..`v8` pickers as the Lua event. Names are replaced by the parenthesized C lvalue (`src/cvars.js` skips comments, strings, member access); unpicked names warn. Not yet: module `requires`. Lua side: see `--@c` directives.
+1. (done, unit-tested only; e2e pending a running Steam) `PLUGIN_C_SCRIPT` event (`src/eventC.js`): C code with the same `v1`..`v8` pickers as the Lua event. Names are replaced by the parenthesized C lvalue (`src/cvars.js` skips comments, strings, member access); unpicked names warn. Engine modules are enabled automatically (`src/cmodules.js`): the snippet's API names (`TBCE_Camera*`, `Timer*`, `Tween*`, `Thread*`, `Particle*`, `Projectile*`, `Pathfind*`, `Array*`, `Physics*`) call `registerCDefine("NEEDS_X")`, comments and strings ignored (verified: `TBCE_CameraShake` in a C Script builds). Modules guarded by several switches (collisions, dialogue, ...) are not guessed. Lua side: see `--@c` directives.
 2. (Lua calling C done via `--@c` directives) Still open: shipping a user C library with the plugin; parsing real headers instead of one-line directives.
 3. Better diagnostics for C snippets (compile-check against the real TBCE headers with the engine's `m68k-elf-gcc`, the way `test/engine-headers.test.js` does).
 4. (verified) Plugin `engine/src/plugins/*.{c,h}` land in `src/plugins/` of the exported project and compile, but scene code does not include their headers: the event must emit prototypes itself.
