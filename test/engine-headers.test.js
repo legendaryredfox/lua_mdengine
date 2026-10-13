@@ -90,3 +90,9 @@ test("math bindings compile against real headers", { skip }, () => {
   const r = compileLua(dir, "local a = math.abs(-3)\nlocal b = math.min(a, 2)\nlocal c = math.max(a, b)\nvar[0] = math.clamp(c, 0, 9)");
   assert.strictEqual(r.status, 0, r.stderr);
 });
+
+test("trig bindings compile against real headers", { skip }, () => {
+  const dir = setup("");
+  const r = compileLua(dir, "var[0] = math.sin100(90) + math.cos100(-30)\nvar[1] = math.atan2_deg(var[0], 3)");
+  assert.strictEqual(r.status, 0, r.stderr);
+});

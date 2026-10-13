@@ -25,6 +25,11 @@ const bindings = {
   "math.max": { format: "(s16)TBCE_Max($1, $2)", params: ["int", "int"], returns: "int" },
   // Not in Lua: TBCE_Clamp(value, min, max).
   "math.clamp": { format: "(s16)TBCE_Clamp($1, $2, $3)", params: ["int", "int", "int"], returns: "int" },
+  // Trig (TBCE_Math.c): angles are DEGREES, any int (wrapped mod 360).
+  // Not named sin/cos/atan: Lua's use radians and floats.
+  "math.sin100": call("TBCE_Sin", ["int"], "int"), // sin(deg) * 100, -100..100
+  "math.cos100": call("TBCE_Cos", ["int"], "int"), // cos(deg) * 100, -100..100
+  "math.atan2_deg": call("TBCE_Atan2", ["int", "int"], "int"), // (y, x) -> 0..359
 
   // Camera: non-blocking calls, signatures from appData/engine/modules/TBCE_Camera.h.
 // The whole header sits behind #ifdef TBCE_NEEDS_CAMERA, so each entry requires it.

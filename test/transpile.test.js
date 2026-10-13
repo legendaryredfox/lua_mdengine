@@ -158,3 +158,10 @@ test("math bindings", () => {
   fails("local x = math.min(1)", /takes 2 argument/);
   fails("local x = math.abs(true)", /must be int/);
 });
+
+test("trig bindings", () => {
+  assert.deepStrictEqual(ok("local s = math.sin100(90)\nlocal a = math.atan2_deg(s, -1)"), [
+    "s16 s_1 = TBCE_Sin(90);",
+    "s16 a_2 = TBCE_Atan2(s_1, -1);",
+  ]);
+});

@@ -56,7 +56,7 @@ Unsupported syntax must produce a clear compile warning with line numbers, never
 - `test/engine-headers.test.js` compiles transpiled calls against the real TBCE headers with the engine's `m68k-elf-gcc` (skipped without `engine-src/`; `TBCE_Globals.h` is stubbed because it is generated per project).
 - Engine variables: `var[N]` (N a non-negative integer literal) maps to `TBCE_Variables[N]` (`s16`, declared via `IMPORT_TBCE()`). Each used N adds `_Static_assert(N < TBCE_VARCOUNT)`; `TBCE_VARCOUNT` defaults to 256 in `TBCE.h`. Raw index only. Unverified: how the editor's named variables map to indexes (helper is bytecode, `variables.mderes` of the test project is empty). Build a project with variables to confirm.
 - `repeat ... until cond`: emitted as `do { body; if (cond) break; } while (1);` so the condition sees body locals. Multiple assignment needs equal counts and goes through temporaries (swap works). Both verified against `lua5.4`.
-- Math bindings (`TBCE_Math.h` macros, always available): `math.abs`, `math.min`, `math.max` (match `lua5.4`, differential-tested), `math.clamp` (extension). Trig (`TBCE_Sin/Cos/Atan2`) skipped: header says angle 0..359 but `ANGLE_*` constants use 0..255; unresolved.
+- Math bindings (`TBCE_Math.h` macros, always available): `math.abs`, `math.min`, `math.max` (match `lua5.4`, differential-tested), `math.clamp` (extension). Trig from `TBCE_Math.c` (verified: degrees, wrapped mod 360; the `ANGLE_*` 0..255 constants in the header are a different unit): `math.sin100(deg)`, `math.cos100(deg)` (value * 100), `math.atan2_deg(y, x)` (0..359). Named differently from Lua's `sin`/`cos`/`atan` on purpose (radians, floats).
 
 ## Next
 
