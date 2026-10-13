@@ -108,4 +108,6 @@ xvfb-run -a engine/md-engine --no-sandbox build <outDir>                        
 node tools/e2e.js script.lua v1=7 --build                                           # whole loop with a Lua file
 ```
 
+The engine needs a running Steam client even headless (without it: "MD Engine couldn't reach Steam", no export). Start Steam first.
+
 `engine/engine.json` `version` should equal the engine version (1.0.9) or the export warns that the plugin is for an older engine.

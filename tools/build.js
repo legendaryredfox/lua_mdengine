@@ -1,12 +1,13 @@
-// Bundle src/eventLua.js (+ luaparse) into one dependency free file.
+// Bundle each event under src/ (eventLua.js with luaparse, eventC.js) into one
+// dependency free file per event under plugin/events/.
 const esbuild = require("esbuild");
 const path = require("path");
 
 const root = path.join(__dirname, "..");
 esbuild
   .build({
-    entryPoints: [path.join(root, "src/eventLua.js")],
-    outfile: path.join(root, "plugin/events/eventLua.js"),
+    entryPoints: ["eventLua", "eventC"].map((n) => path.join(root, `src/${n}.js`)),
+    outdir: path.join(root, "plugin/events"),
     bundle: true,
     format: "cjs",
     platform: "neutral",

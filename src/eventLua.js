@@ -1,23 +1,12 @@
 const { transpile } = require("./transpile");
+const { varFields, resolver } = require("./varFields");
 
 const id = "PLUGIN_LUA_SCRIPT";
 const groups = ["EVENT_GROUP_PLUGINS"];
 const name = "Lua Script";
 
-// Variable slots: pick an engine variable in the editor, use it by name in
-// Lua (v1..v8, ints). The build maps variable ids to C indexes, so the
-// transpiler asks helpers.variableAccess, which also registers the usage.
-const VAR_SLOTS = ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8"];
-
 const fields = [
-  ...VAR_SLOTS.map((key) => ({
-    key,
-    label: `Lua variable ${key}`,
-    description: `Engine variable that Lua code reads and writes as '${key}'`,
-    type: "variable",
-    defaultValue: "LAST_VARIABLE",
-    width: "50%",
-  })),
+  ...varFields("Lua"),
   {
     key: "code",
     label: "Lua code",
@@ -35,7 +24,7 @@ const compile = (input, helpers) => {
   if (!code) return;
 
   const { lines, diagnostics, requires } = transpile(code, {
-    globals: (name) => (VAR_SLOTS.includes(name) && input[name] ? variableAccess(input[name]) : null),
+    globals: resolver(input, variableAccess),
   });
   for (const d of diagnostics) {
     warnings(`Lua Script line ${d.line}: ${d.message}`);

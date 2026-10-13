@@ -2672,21 +2672,31 @@ var require_transpile = __commonJS({
   }
 });
 
+// src/varFields.js
+var require_varFields = __commonJS({
+  "src/varFields.js"(exports2, module2) {
+    var VAR_SLOTS = ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8"];
+    var varFields2 = (lang) => VAR_SLOTS.map((key) => ({
+      key,
+      label: `${lang} variable ${key}`,
+      description: `Engine variable that ${lang} code reads and writes as '${key}'`,
+      type: "variable",
+      defaultValue: "LAST_VARIABLE",
+      width: "50%"
+    }));
+    var resolver2 = (input, variableAccess) => (name2) => VAR_SLOTS.includes(name2) && input[name2] ? variableAccess(input[name2]) : null;
+    module2.exports = { VAR_SLOTS, varFields: varFields2, resolver: resolver2 };
+  }
+});
+
 // src/eventLua.js
 var { transpile } = require_transpile();
+var { varFields, resolver } = require_varFields();
 var id = "PLUGIN_LUA_SCRIPT";
 var groups = ["EVENT_GROUP_PLUGINS"];
 var name = "Lua Script";
-var VAR_SLOTS = ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8"];
 var fields = [
-  ...VAR_SLOTS.map((key) => ({
-    key,
-    label: `Lua variable ${key}`,
-    description: `Engine variable that Lua code reads and writes as '${key}'`,
-    type: "variable",
-    defaultValue: "LAST_VARIABLE",
-    width: "50%"
-  })),
+  ...varFields("Lua"),
   {
     key: "code",
     label: "Lua code",
@@ -2701,7 +2711,7 @@ var compile = (input, helpers) => {
   const code = String(input.code || "").trimEnd();
   if (!code) return;
   const { lines, diagnostics, requires } = transpile(code, {
-    globals: (name2) => VAR_SLOTS.includes(name2) && input[name2] ? variableAccess(input[name2]) : null
+    globals: resolver(input, variableAccess)
   });
   for (const d of diagnostics) {
     warnings(`Lua Script line ${d.line}: ${d.message}`);

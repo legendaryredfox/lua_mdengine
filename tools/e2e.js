@@ -1,5 +1,5 @@
 // End-to-end check against the real MD Engine, headless via xvfb.
-//   node tools/e2e.js <script.lua> [v1=7 v2=12 ...] [--build]
+//   node tools/e2e.js <script.lua|script.c> [v1=7 v2=12 ...] [--build]
 // Copies a test project into a temp dir, links plugin/ as plugins/lua, puts the
 // Lua file in the first scene's start script, runs `md-engine export:source`
 // and prints the generated scene_start function. With --build it also runs
@@ -13,9 +13,9 @@ const { spawnSync } = require("node:child_process");
 const root = path.join(__dirname, "..");
 const args = process.argv.slice(2);
 const build = args.includes("--build");
-const luaFile = args.find((a) => a.endsWith(".lua"));
+const luaFile = args.find((a) => a.endsWith(".lua") || a.endsWith(".c"));
 if (!luaFile) {
-  console.error("usage: node tools/e2e.js <script.lua> [v1=7 ...] [--build]");
+  console.error("usage: node tools/e2e.js <script.lua|script.c> [v1=7 ...] [--build]");
   process.exit(2);
 }
 const vars = Object.fromEntries(args.filter((a) => /^v\d=/.test(a)).map((a) => a.split("=")));
@@ -31,7 +31,7 @@ const scenePath = path.join(proj, "project/scenes/first_scene/scene.mderes");
 const scene = JSON.parse(fs.readFileSync(scenePath, "utf8"));
 scene.onStartScript = [
   {
-    command: "PLUGIN_LUA_SCRIPT",
+    command: luaFile.endsWith(".c") ? "PLUGIN_C_SCRIPT" : "PLUGIN_LUA_SCRIPT",
     args: { code: fs.readFileSync(luaFile, "utf8"), ...vars },
     id: "11111111-2222-3333-4444-555555555555",
   },

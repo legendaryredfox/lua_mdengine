@@ -78,7 +78,7 @@ Added 2026-10-13 by the owner: give the engine real C coding capabilities, not o
 
 Candidate work (not started, scope to be confirmed with the owner):
 
-1. Inline C event with the same variable pickers (`v1`..`v8`) and binding names as the Lua event, plus module `requires` handling.
+1. (done, unit-tested only; e2e pending a running Steam) `PLUGIN_C_SCRIPT` event (`src/eventC.js`): C code with the same `v1`..`v8` pickers as the Lua event. Names are replaced by the parenthesized C lvalue (`src/cvars.js` skips comments, strings, member access); unpicked names warn. Not yet: module `requires`, prototypes for plugin C functions.
 2. Shared C library plugin: user `.c`/`.h` files that the plugin drops under `engine/src/plugins/`, and the Lua bindings table able to call them (typed declarations from a header).
 3. Better diagnostics for C snippets (compile-check against the real TBCE headers with the engine's `m68k-elf-gcc`, the way `test/engine-headers.test.js` does).
 4. (verified) Plugin `engine/src/plugins/*.{c,h}` land in `src/plugins/` of the exported project and compile, but scene code does not include their headers: the event must emit prototypes itself.
