@@ -2711,7 +2711,20 @@ var require_bindings = __commonJS({
       DIR_UP: "DIR_UP",
       DIR_DOWN: "DIR_DOWN",
       DIR_LEFT: "DIR_LEFT",
-      DIR_RIGHT: "DIR_RIGHT"
+      DIR_RIGHT: "DIR_RIGHT",
+      // Gamepad buttons (SGDK joy.h); combine with |, e.g. BTN_A | BTN_B.
+      BTN_UP: "BUTTON_UP",
+      BTN_DOWN: "BUTTON_DOWN",
+      BTN_LEFT: "BUTTON_LEFT",
+      BTN_RIGHT: "BUTTON_RIGHT",
+      BTN_A: "BUTTON_A",
+      BTN_B: "BUTTON_B",
+      BTN_C: "BUTTON_C",
+      BTN_START: "BUTTON_START",
+      BTN_X: "BUTTON_X",
+      BTN_Y: "BUTTON_Y",
+      BTN_Z: "BUTTON_Z",
+      BTN_MODE: "BUTTON_MODE"
     };
     var bindings = {
       // TBCE_LogParam(fmt, value) is used by the engine HAL (TBCE_Hal.c).
@@ -2740,6 +2753,12 @@ var require_bindings = __commonJS({
       // cos(deg) * 100, -100..100
       "math.atan2_deg": call("TBCE_Atan2", ["int", "int"], "int"),
       // (y, x) -> 0..359
+      // Input (TBCE_Hal.h macros; C shape seen in a real export). Player is 1 or 2
+      // (the editor's numbering), buttons are BTN_* constants. With several buttons
+      // ORed the test is true when ANY of them matches.
+      "input.pressed": { format: "TBCE_InputPressed(($1) - 1, $2)", params: ["int", "int"], returns: "bool" },
+      "input.just_pressed": { format: "TBCE_InputJustPressed(($1) - 1, $2)", params: ["int", "int"], returns: "bool" },
+      "input.just_released": { format: "TBCE_InputJustReleased(($1) - 1, $2)", params: ["int", "int"], returns: "bool" },
       // Actors (modules/core TBCE_Actor.h; C shapes seen in a real export). The
       // first argument is an actor handle: `self` or a picker a1..a4. Several of
       // these are multi-statement macros, fine because calls are always emitted as

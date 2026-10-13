@@ -32,7 +32,7 @@ function harness() {
 
 // Builds a ROM for `lua` (variables v1, v2 -> editor variables 7 and 12),
 // returns a function that runs it N frames and reads the two variables.
-function build(lua, { actor = false } = {}) {
+function build(lua, { actor = false, hold = 0 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "luamd-emu-"));
   const file = path.join(dir, "t.lua");
   // The build numbers variables by first use: reference v1 then v2 up front so
@@ -49,7 +49,7 @@ function build(lua, { actor = false } = {}) {
     const out = spawnSync(
       harness(),
       [core, rom[1], String(frames), (base).toString(16), (base + 2).toString(16)],
-      { encoding: "utf8" }
+      { encoding: "utf8", env: { ...process.env, RUN_ROM_HOLD: String(hold) } }
     );
     assert.strictEqual(out.status, 0, out.stderr);
     const vals = out.stdout.trim().split("\n").map(Number);
@@ -103,4 +103,13 @@ end`,
     { actor: true }
   );
   assert.deepStrictEqual(run(SETTLED + 300), [6, 77]);
+});
+
+test("emulator: input.pressed sees held buttons", { skip, timeout: 700000 }, () => {
+  const lua = `if input.pressed(1, BTN_RIGHT) then v1 = 1 else v1 = 2 end
+if input.pressed(1, BTN_LEFT) then v2 = 1 else v2 = 2 end`;
+  const idle = build(lua, { actor: true });
+  assert.deepStrictEqual(idle(SETTLED), [2, 2]);
+  const right = build(lua, { actor: true, hold: 1 << 7 }); // libretro RIGHT
+  assert.deepStrictEqual(right(SETTLED), [1, 2]);
 });

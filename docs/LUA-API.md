@@ -24,6 +24,14 @@ Types: `int` is a 16 bit signed integer, `fix` is 8.8 fixed point (`1.5`), `bool
 | `math.cos100(int) -> int` | `TBCE_Cos` |  |
 | `math.atan2_deg(int, int) -> int` | `TBCE_Atan2` |  |
 
+## input
+
+| Lua | C | Needs |
+|-----|---|-------|
+| `input.pressed(int, int) -> bool` | `TBCE_InputPressed(($1) - 1, $2)` |  |
+| `input.just_pressed(int, int) -> bool` | `TBCE_InputJustPressed(($1) - 1, $2)` |  |
+| `input.just_released(int, int) -> bool` | `TBCE_InputJustReleased(($1) - 1, $2)` |  |
+
 ## actor
 
 | Lua | C | Needs |
@@ -68,7 +76,7 @@ Types: `int` is a 16 bit signed integer, `fix` is 8.8 fixed point (`1.5`), `bool
 
 ## Constants
 
-`DIR_NONE`, `DIR_UP`, `DIR_DOWN`, `DIR_LEFT`, `DIR_RIGHT`
+`DIR_NONE`, `DIR_UP`, `DIR_DOWN`, `DIR_LEFT`, `DIR_RIGHT`, `BTN_UP`, `BTN_DOWN`, `BTN_LEFT`, `BTN_RIGHT`, `BTN_A`, `BTN_B`, `BTN_C`, `BTN_START`, `BTN_X`, `BTN_Y`, `BTN_Z`, `BTN_MODE`
 
 ## Statements handled by the language
 

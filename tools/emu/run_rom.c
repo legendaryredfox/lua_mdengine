@@ -1,6 +1,7 @@
 /* Headless Mega Drive runner for tests: loads a ROM in a libretro Genesis Plus
  * GX core, runs N frames, prints values read from 68k work RAM.
  *   run_rom <core.so> <rom.bin> <frames> <addr>:<s16|u8> ...
+ * RUN_ROM_HOLD=<mask> holds libretro joypad ids on port 0 (bit 7 = RIGHT).
  * addr is a 68k address (0xFF0000..0xFFFFFF), as listed in symbol.txt (the low
  * 24 bits). Output: one decimal value per line. Not shipped with the plugin.
  * The core is built separately (Genesis Plus GX is non commercial licensed, so
@@ -27,7 +28,12 @@ static void video_cb(const void *d, unsigned w, unsigned h, size_t p) { (void)d;
 static size_t audio_batch_cb(const int16_t *d, size_t f) { (void)d; return f; }
 static void audio_cb(int16_t l, int16_t r) { (void)l; (void)r; }
 static void poll_cb(void) {}
-static int16_t input_cb(unsigned a, unsigned b, unsigned c, unsigned d) { (void)a; (void)b; (void)c; (void)d; return 0; }
+/* RUN_ROM_HOLD: bitmask of libretro joypad ids held on port 0 (RIGHT = 7). */
+static unsigned hold_mask;
+static int16_t input_cb(unsigned port, unsigned device, unsigned index, unsigned id) {
+  (void)index;
+  return (port == 0 && device == 1 && id < 16 && ((hold_mask >> id) & 1)) ? 1 : 0;
+}
 
 #define SYM(name) do { *(void **)&name = dlsym(h, #name); if (!name) { fprintf(stderr, "missing %s\n", #name); return 2; } } while (0)
 
@@ -52,6 +58,7 @@ int main(int argc, char **argv) {
   if (fread(rom, 1, n, f) != (size_t)n) { fprintf(stderr, "short read\n"); return 2; }
   fclose(f);
 
+  if (getenv("RUN_ROM_HOLD")) hold_mask = (unsigned)strtoul(getenv("RUN_ROM_HOLD"), NULL, 0);
   retro_set_environment(env_cb); retro_set_video_refresh(video_cb); retro_set_audio_sample(audio_cb);
   retro_set_audio_sample_batch(audio_batch_cb); retro_set_input_poll(poll_cb); retro_set_input_state(input_cb);
   retro_init();

@@ -371,3 +371,18 @@ test("scene binding errors", () => {
   bad("local s = s1", /scenes cannot be stored/);
   bad("local x = scene.restart()", /returns no value/);
 });
+
+test("input bindings", () => {
+  assert.deepStrictEqual(
+    ok("if input.pressed(1, BTN_RIGHT) then log(1) end\nlocal j = input.just_pressed(2, BTN_A | BTN_B)\nif input.just_released(1, BTN_START) and j then log(2) end"),
+    [
+      "if (TBCE_InputPressed((1) - 1, BUTTON_RIGHT)) {",
+      '  TBCE_LogParam("%d", 1);',
+      "}",
+      "bool j_1 = TBCE_InputJustPressed((2) - 1, (s16)(BUTTON_A | BUTTON_B));",
+      "if ((TBCE_InputJustReleased((1) - 1, BUTTON_START) && j_1)) {",
+      '  TBCE_LogParam("%d", 2);',
+      "}",
+    ]
+  );
+});

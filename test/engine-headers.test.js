@@ -131,3 +131,12 @@ test("actor bindings compile against real headers", { skip }, () => {
   );
   assert.strictEqual(r.status, 0, r.stderr);
 });
+
+test("input bindings compile against real headers", { skip }, () => {
+  const dir = setup("#define TBCE_VARCOUNT 2");
+  const r = compileLua(
+    dir,
+    "if input.pressed(1, BTN_RIGHT | BTN_LEFT) then v1 = 1 end\nif input.just_pressed(2, BTN_A) or input.just_released(1, BTN_START) then v2 = 2 end"
+  );
+  assert.strictEqual(r.status, 0, r.stderr);
+});
