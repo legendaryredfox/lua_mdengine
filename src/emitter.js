@@ -25,10 +25,23 @@ class Emitter {
     this.depth = 0;
     this.scopes = [];
     this.uid = 0;
+    // Unique C name suffix. opts.prefix keeps names distinct when several Lua
+    // events share one C function (needed once locals become static).
+    this.prefix = opts.prefix || "";
+    // Suspend mode: the script has top-level wait() calls and is split into
+    // segments; see segmentation notes in docs/ROADMAP.md.
+    this.suspend = false;
+    this.prelude = []; // function-scope lines (statics, local functions)
+    this.segments = [];
+    this.waits = [];
     this.globalCache = new Map();
     this.protos = new Set(); // extern prototypes of called user C functions
     this.requires = new Set(); // engine feature macros used by bound calls
     this.fns = []; // stack of functions being emitted
+  }
+
+  tag() {
+    return `${this.prefix}${++this.uid}`;
   }
 
   // -- diagnostics --------------------------------------------------------
@@ -68,7 +81,7 @@ class Emitter {
   // -- scopes -------------------------------------------------------------
 
   declare(node, name, type) {
-    const cname = `${name}_${++this.uid}`;
+    const cname = `${name}_${this.tag()}`;
     this.scopes[this.scopes.length - 1].set(name, { cname, type });
     return cname;
   }
@@ -84,11 +97,52 @@ class Emitter {
   // -- entry --------------------------------------------------------------
 
   run(chunk) {
+    this.suspend = chunk.body.some((st) => this.isWait(st));
     this.scopes.push(new Map());
+    if (this.suspend) this.segments.push((this.lines = []));
     this.statements(chunk.body);
     this.scopes.pop();
-    this.lines.unshift(...this.protos);
-    return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires] };
+    const protos = [...this.protos];
+    if (!this.suspend) {
+      this.lines.unshift(...protos);
+      return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires] };
+    }
+    const prelude = [...protos, ...this.prelude];
+    const lines = [...prelude];
+    this.segments.forEach((seg, i) => {
+      if (i > 0) lines.push(`// wait ${this.waits[i - 1]} frames`);
+      lines.push(...seg);
+    });
+    return {
+      lines,
+      diagnostics: this.diagnostics,
+      requires: [...this.requires],
+      parts: { prelude, segments: this.segments, waits: this.waits },
+    };
+  }
+
+  // wait(n) as a statement (not shadowed by a local of that name).
+  isWait(st) {
+    return (
+      st.type === "CallStatement" &&
+      st.expression.type === "CallExpression" &&
+      st.expression.base.type === "Identifier" &&
+      st.expression.base.name === "wait" &&
+      !this.lookup("wait")
+    );
+  }
+
+  waitStatement(s) {
+    const call = s.expression;
+    if (this.scopes.length > 1 || this.fns.length) {
+      return this.error(s, "wait() is only supported at the top level of the script (not inside if/loops/functions)");
+    }
+    const a = call.arguments;
+    if (a.length !== 1 || a[0].type !== "NumericLiteral" || isFloatRaw(a[0].raw) || a[0].value < 0 || a[0].value > 3600) {
+      return this.error(s, "wait() takes one integer literal, the number of frames (0..3600)");
+    }
+    this.waits.push(a[0].value);
+    this.segments.push((this.lines = []));
   }
 
   statements(list) {
@@ -104,13 +158,13 @@ class Emitter {
       case "AssignmentStatement":
         return this.assignment(s);
       case "CallStatement":
-        return this.callStatement(s);
+        return this.isWait(s) ? this.waitStatement(s) : this.callStatement(s);
       case "IfStatement":
         return this.ifStatement(s);
       case "WhileStatement":
         return this.whileStatement(s);
       case "FunctionDeclaration":
-        return this.functionDeclaration(s);
+        return this.hoisted(() => this.functionDeclaration(s));
       case "ReturnStatement":
         return this.returnStatement(s);
       case "RepeatStatement":
@@ -126,6 +180,19 @@ class Emitter {
     }
   }
 
+  // In suspend mode top-level function definitions go to the function-scope
+  // prelude so every segment can see them.
+  hoisted(fn) {
+    if (!this.suspend || this.scopes.length > 1 || this.fns.length) return fn();
+    const saved = this.lines;
+    this.lines = this.prelude;
+    try {
+      return fn();
+    } finally {
+      this.lines = saved;
+    }
+  }
+
   localStatement(s) {
     if (s.variables.length !== s.init.length) {
       return this.error(s, "local needs exactly one initial value per variable");
@@ -136,7 +203,13 @@ class Emitter {
       const { code, type } = inits[i];
       if (!type) return;
       const cname = this.declare(v, v.name, type);
-      this.out(`${CTYPE[type]} ${cname} = ${code};`);
+      if (this.suspend && this.scopes.length === 1 && !this.fns.length) {
+        // Must survive the callback returning at a wait: static storage.
+        this.prelude.push(`static ${CTYPE[type]} ${cname};`);
+        this.out(`${cname} = ${code};`);
+      } else {
+        this.out(`${CTYPE[type]} ${cname} = ${code};`);
+      }
     });
   }
 
@@ -183,7 +256,7 @@ class Emitter {
     this.out("{");
     this.depth++;
     const temps = values.map((v, i) => {
-      const tmp = `t${++this.uid}`;
+      const tmp = `t${this.tag()}`;
       this.out(`${CTYPE[v.type]} ${tmp} = ${v.code};`);
       return tmp;
     });
@@ -206,7 +279,7 @@ class Emitter {
     const fn = { name, ret: undefined, done: false };
     // Declared before the body so the function can call itself.
     const entry = this.scopes[this.scopes.length - 1];
-    fn.cname = `${name}_${++this.uid}`;
+    fn.cname = `${name}_${this.tag()}`;
     entry.set(name, { cname: fn.cname, fn });
 
     const outer = { lines: this.lines, depth: this.depth };
@@ -343,7 +416,7 @@ class Emitter {
       if (step === 0 || !Number.isInteger(step)) this.error(s.step, "for step must be a non-zero integer");
     }
     if (!start.type || !limit.type) return;
-    const n = ++this.uid;
+    const n = this.tag();
     const cmp = step > 0 ? "<=" : ">=";
     // s32 counter so a limit of 32767 cannot wrap.
     this.out(

@@ -28,9 +28,10 @@ function transpile(code, opts = {}) {
       diagnostics: [{ severity: "error", ...parsed.error }],
     };
   }
-  const result = emit(parsed.ast, merged, { globals: opts.globals });
+  const result = emit(parsed.ast, merged, { globals: opts.globals, prefix: opts.prefix });
   if (result.diagnostics.some((d) => d.severity === "error")) {
     result.lines = [];
+    delete result.parts;
   }
   return result;
 }

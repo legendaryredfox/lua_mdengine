@@ -249,3 +249,34 @@ test("user C function directive errors", () => {
   fails("--@c void f(s16 a)\nf(true)", /must be int/);
   fails("--@c void f(s16 a)\nf()", /takes 1 argument/);
 });
+
+test("wait splits the script into segments", () => {
+  const r = transpile("local function f(x) return x + 1 end\nlocal n = f(1)\nwait(10)\nn = n + 1\nwait(2)");
+  assert.deepStrictEqual(r.diagnostics, []);
+  assert.deepStrictEqual(r.parts.waits, [10, 2]);
+  assert.deepStrictEqual(r.parts.prelude, [
+    "s16 f_1(s16 x_2) {",
+    "  return (s16)(x_2 + 1);",
+    "}",
+    "static s16 n_3;",
+  ]);
+  assert.deepStrictEqual(r.parts.segments, [["n_3 = f_1(1);"], ["n_3 = (s16)(n_3 + 1);"], []]);
+});
+
+test("wait prefix keeps names unique per event", () => {
+  const r = transpile("local n = 1\nwait(1)\nn = 2", { prefix: "e7_" });
+  assert.deepStrictEqual(r.parts.prelude, ["static s16 n_e7_1;"]);
+});
+
+test("scripts without wait have no parts", () => {
+  assert.strictEqual(transpile("local n = 1").parts, undefined);
+});
+
+test("wait errors", () => {
+  fails("local n = 1\nif n == 1 then wait(3) end", /only supported at the top level/);
+  fails("local function f() wait(3) end\nf()", /only supported at the top level/);
+  fails("local n = 1\nwait(n)", /integer literal/);
+  fails("wait(1.5)", /integer literal/);
+  fails("wait(4000)", /integer literal/);
+  fails("wait()", /integer literal/);
+});

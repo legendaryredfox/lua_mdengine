@@ -6,7 +6,7 @@ const path = require("path");
 const root = path.join(__dirname, "..");
 esbuild
   .build({
-    entryPoints: ["eventLua", "eventC"].map((n) => path.join(root, `src/${n}.js`)),
+    entryPoints: ["eventLua", "eventLuaAsync", "eventC"].map((n) => path.join(root, `src/${n}.js`)),
     outdir: path.join(root, "plugin/events"),
     bundle: true,
     format: "cjs",

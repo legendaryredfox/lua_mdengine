@@ -11,7 +11,7 @@ var __commonJS = (cb, mod) => function __require() {
 // node_modules/luaparse/luaparse.js
 var require_luaparse = __commonJS({
   "node_modules/luaparse/luaparse.js"(exports2, module2) {
-    (function(root, name2, factory) {
+    (function(root, name, factory) {
       "use strict";
       var objectTypes = {
         "function": true,
@@ -31,7 +31,7 @@ var require_luaparse = __commonJS({
         if (moduleExports) factory(freeModule.exports);
         else factory(freeExports);
       } else {
-        factory(root[name2] = {});
+        factory(root[name] = {});
       }
     })(exports2, "luaparse", function(exports3) {
       "use strict";
@@ -291,10 +291,10 @@ var require_luaparse = __commonJS({
             body
           };
         },
-        identifier: function(name2) {
+        identifier: function(name) {
           return {
             type: "Identifier",
-            name: name2
+            name
           };
         },
         literal: function(type, value, raw) {
@@ -325,10 +325,10 @@ var require_luaparse = __commonJS({
             value
           };
         },
-        tableConstructorExpression: function(fields2) {
+        tableConstructorExpression: function(fields) {
           return {
             type: "TableConstructorExpression",
-            fields: fields2
+            fields
           };
         },
         binaryExpression: function(operator, left, right) {
@@ -1031,24 +1031,24 @@ var require_luaparse = __commonJS({
           return true;
         return false;
       }
-      function isKeyword(id2) {
-        switch (id2.length) {
+      function isKeyword(id) {
+        switch (id.length) {
           case 2:
-            return "do" === id2 || "if" === id2 || "in" === id2 || "or" === id2;
+            return "do" === id || "if" === id || "in" === id || "or" === id;
           case 3:
-            return "and" === id2 || "end" === id2 || "for" === id2 || "not" === id2;
+            return "and" === id || "end" === id || "for" === id || "not" === id;
           case 4:
-            if ("else" === id2 || "then" === id2)
+            if ("else" === id || "then" === id)
               return true;
             if (features.labels && !features.contextualGoto)
-              return "goto" === id2;
+              return "goto" === id;
             return false;
           case 5:
-            return "break" === id2 || "local" === id2 || "until" === id2 || "while" === id2;
+            return "break" === id || "local" === id || "until" === id || "while" === id;
           case 6:
-            return "elseif" === id2 || "repeat" === id2 || "return" === id2;
+            return "elseif" === id || "repeat" === id || "return" === id;
           case 8:
-            return "function" === id2;
+            return "function" === id;
         }
         return false;
       }
@@ -1081,10 +1081,10 @@ var require_luaparse = __commonJS({
         --scopeDepth;
         if (options.onDestroyScope) options.onDestroyScope();
       }
-      function scopeIdentifierName(name2) {
-        if (options.onLocalDeclaration) options.onLocalDeclaration(name2);
-        if (-1 !== indexOf(scopes[scopeDepth], name2)) return;
-        scopes[scopeDepth].push(name2);
+      function scopeIdentifierName(name) {
+        if (options.onLocalDeclaration) options.onLocalDeclaration(name);
+        if (-1 !== indexOf(scopes[scopeDepth], name)) return;
+        scopes[scopeDepth].push(name);
       }
       function scopeIdentifier(node) {
         scopeIdentifierName(node.name);
@@ -1095,8 +1095,8 @@ var require_luaparse = __commonJS({
           globals.push(node);
         node.isLocal = isLocal;
       }
-      function scopeHasName(name2) {
-        return -1 !== indexOf(scopes[scopeDepth], name2);
+      function scopeHasName(name) {
+        return -1 !== indexOf(scopes[scopeDepth], name);
       }
       var locations = [], trackLocations;
       function createLocationMarker() {
@@ -1199,15 +1199,15 @@ var require_luaparse = __commonJS({
           localCounts
         });
       };
-      FullFlowContext.prototype.addLabel = function(name2, token2) {
+      FullFlowContext.prototype.addLabel = function(name, token2) {
         var scope = this.currentScope();
-        if (Object.prototype.hasOwnProperty.call(scope.labels, name2)) {
-          raise(token2, errors.labelAlreadyDefined, name2, scope.labels[name2].line);
+        if (Object.prototype.hasOwnProperty.call(scope.labels, name)) {
+          raise(token2, errors.labelAlreadyDefined, name, scope.labels[name].line);
         } else {
           var newGotos = [];
           for (var i = 0; i < this.pendingGotos.length; ++i) {
             var theGoto = this.pendingGotos[i];
-            if (theGoto.maxDepth >= this.scopes.length && theGoto.target === name2) {
+            if (theGoto.maxDepth >= this.scopes.length && theGoto.target === name) {
               if (theGoto.localCounts[this.scopes.length - 1] < scope.locals.length) {
                 scope.deferredGotos.push(theGoto);
               }
@@ -1217,14 +1217,14 @@ var require_luaparse = __commonJS({
           }
           this.pendingGotos = newGotos;
         }
-        scope.labels[name2] = {
+        scope.labels[name] = {
           localCount: scope.locals.length,
           line: token2.line
         };
       };
-      FullFlowContext.prototype.addLocal = function(name2, token2) {
+      FullFlowContext.prototype.addLocal = function(name, token2) {
         this.currentScope().locals.push({
-          name: name2,
+          name,
           token: token2
         });
       };
@@ -1321,8 +1321,8 @@ var require_luaparse = __commonJS({
               return parseReturnStatement(flowContext);
             case "function":
               next();
-              var name2 = parseFunctionName();
-              return parseFunctionDeclaration(name2);
+              var name = parseFunctionName();
+              return parseFunctionDeclaration(name);
             case "while":
               next();
               return parseWhileStatement(flowContext);
@@ -1366,8 +1366,8 @@ var require_luaparse = __commonJS({
         return finishNode(ast.breakStatement());
       }
       function parseGotoStatement(flowContext) {
-        var name2 = token.value, gotoToken = previousToken, label = parseIdentifier();
-        flowContext.addGoto(name2, gotoToken);
+        var name = token.value, gotoToken = previousToken, label = parseIdentifier();
+        flowContext.addGoto(name, gotoToken);
         return finishNode(ast.gotoStatement(label));
       }
       function parseDoStatement(flowContext) {
@@ -1497,13 +1497,13 @@ var require_luaparse = __commonJS({
         }
       }
       function parseLocalStatement(flowContext) {
-        var name2, declToken = previousToken;
+        var name, declToken = previousToken;
         if (Identifier === token.type) {
           var variables = [], init = [];
           do {
-            name2 = parseIdentifier();
-            variables.push(name2);
-            flowContext.addLocal(name2.name, declToken);
+            name = parseIdentifier();
+            variables.push(name);
+            flowContext.addLocal(name.name, declToken);
           } while (consume(","));
           if (consume("=")) {
             do {
@@ -1519,28 +1519,28 @@ var require_luaparse = __commonJS({
           return finishNode(ast.localStatement(variables, init));
         }
         if (consume("function")) {
-          name2 = parseIdentifier();
-          flowContext.addLocal(name2.name, declToken);
+          name = parseIdentifier();
+          flowContext.addLocal(name.name, declToken);
           if (options.scope) {
-            scopeIdentifier(name2);
+            scopeIdentifier(name);
             createScope();
           }
-          return parseFunctionDeclaration(name2, true);
+          return parseFunctionDeclaration(name, true);
         } else {
           raiseUnexpectedToken("<name>", token);
         }
       }
       function parseAssignmentOrCallStatement(flowContext) {
         var previous = token, marker, startMarker;
-        var lvalue, base, name2;
+        var lvalue, base, name;
         var targets = [];
         if (trackLocations) startMarker = createLocationMarker();
         do {
           if (trackLocations) marker = createLocationMarker();
           if (Identifier === token.type) {
-            name2 = token.value;
+            name = token.value;
             base = parseIdentifier();
-            if (options.scope) attachScope(base, scopeHasName(name2));
+            if (options.scope) attachScope(base, scopeHasName(name));
             lvalue = true;
           } else if ("(" === token.value) {
             next();
@@ -1597,7 +1597,7 @@ var require_luaparse = __commonJS({
         next();
         return finishNode(ast.identifier(identifier));
       }
-      function parseFunctionDeclaration(name2, isLocal) {
+      function parseFunctionDeclaration(name, isLocal) {
         var flowContext = makeFlowContext();
         flowContext.pushScope();
         var parameters = [];
@@ -1624,10 +1624,10 @@ var require_luaparse = __commonJS({
         expect("end");
         if (options.scope) destroyScope();
         isLocal = isLocal || false;
-        return finishNode(ast.functionStatement(name2, parameters, isLocal, body));
+        return finishNode(ast.functionStatement(name, parameters, isLocal, body));
       }
       function parseFunctionName() {
-        var base, name2, marker;
+        var base, name, marker;
         if (trackLocations) marker = createLocationMarker();
         base = parseIdentifier();
         if (options.scope) {
@@ -1636,19 +1636,19 @@ var require_luaparse = __commonJS({
         }
         while (consume(".")) {
           pushLocation(marker);
-          name2 = parseIdentifier();
-          base = finishNode(ast.memberExpression(base, ".", name2));
+          name = parseIdentifier();
+          base = finishNode(ast.memberExpression(base, ".", name));
         }
         if (consume(":")) {
           pushLocation(marker);
-          name2 = parseIdentifier();
-          base = finishNode(ast.memberExpression(base, ":", name2));
+          name = parseIdentifier();
+          base = finishNode(ast.memberExpression(base, ":", name));
           if (options.scope) scopeIdentifierName("self");
         }
         return base;
       }
       function parseTableConstructor(flowContext) {
-        var fields2 = [], key, value;
+        var fields = [], key, value;
         while (true) {
           markLocation();
           if (Punctuator === token.type && consume("[")) {
@@ -1656,23 +1656,23 @@ var require_luaparse = __commonJS({
             expect("]");
             expect("=");
             value = parseExpectedExpression(flowContext);
-            fields2.push(finishNode(ast.tableKey(key, value)));
+            fields.push(finishNode(ast.tableKey(key, value)));
           } else if (Identifier === token.type) {
             if ("=" === lookahead.value) {
               key = parseIdentifier();
               next();
               value = parseExpectedExpression(flowContext);
-              fields2.push(finishNode(ast.tableKeyString(key, value)));
+              fields.push(finishNode(ast.tableKeyString(key, value)));
             } else {
               value = parseExpectedExpression(flowContext);
-              fields2.push(finishNode(ast.tableValue(value)));
+              fields.push(finishNode(ast.tableValue(value)));
             }
           } else {
             if (null == (value = parseExpression(flowContext))) {
               locations.pop();
               break;
             }
-            fields2.push(finishNode(ast.tableValue(value)));
+            fields.push(finishNode(ast.tableValue(value)));
           }
           if (",;".indexOf(token.value) >= 0) {
             next();
@@ -1681,7 +1681,7 @@ var require_luaparse = __commonJS({
           break;
         }
         expect("}");
-        return finishNode(ast.tableConstructorExpression(fields2));
+        return finishNode(ast.tableConstructorExpression(fields));
       }
       function parseExpression(flowContext) {
         var expression = parseSubExpression(0, flowContext);
@@ -1809,12 +1809,12 @@ var require_luaparse = __commonJS({
         return null;
       }
       function parsePrefixExpression(flowContext) {
-        var base, name2, marker;
+        var base, name, marker;
         if (trackLocations) marker = createLocationMarker();
         if (Identifier === token.type) {
-          name2 = token.value;
+          name = token.value;
           base = parseIdentifier();
-          if (options.scope) attachScope(base, scopeHasName(name2));
+          if (options.scope) attachScope(base, scopeHasName(name));
         } else if (consume("(")) {
           base = parseExpectedExpression(flowContext);
           expect(")");
@@ -2018,10 +2018,18 @@ var require_emitter = __commonJS({
         this.depth = 0;
         this.scopes = [];
         this.uid = 0;
+        this.prefix = opts.prefix || "";
+        this.suspend = false;
+        this.prelude = [];
+        this.segments = [];
+        this.waits = [];
         this.globalCache = /* @__PURE__ */ new Map();
         this.protos = /* @__PURE__ */ new Set();
         this.requires = /* @__PURE__ */ new Set();
         this.fns = [];
+      }
+      tag() {
+        return `${this.prefix}${++this.uid}`;
       }
       // -- diagnostics --------------------------------------------------------
       error(node, message) {
@@ -2052,25 +2060,58 @@ var require_emitter = __commonJS({
         this.out("}");
       }
       // -- scopes -------------------------------------------------------------
-      declare(node, name2, type) {
-        const cname = `${name2}_${++this.uid}`;
-        this.scopes[this.scopes.length - 1].set(name2, { cname, type });
+      declare(node, name, type) {
+        const cname = `${name}_${this.tag()}`;
+        this.scopes[this.scopes.length - 1].set(name, { cname, type });
         return cname;
       }
-      lookup(name2) {
+      lookup(name) {
         for (let i = this.scopes.length - 1; i >= 0; i--) {
-          const v = this.scopes[i].get(name2);
+          const v = this.scopes[i].get(name);
           if (v) return v;
         }
         return null;
       }
       // -- entry --------------------------------------------------------------
       run(chunk) {
+        this.suspend = chunk.body.some((st) => this.isWait(st));
         this.scopes.push(/* @__PURE__ */ new Map());
+        if (this.suspend) this.segments.push(this.lines = []);
         this.statements(chunk.body);
         this.scopes.pop();
-        this.lines.unshift(...this.protos);
-        return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires] };
+        const protos = [...this.protos];
+        if (!this.suspend) {
+          this.lines.unshift(...protos);
+          return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires] };
+        }
+        const prelude = [...protos, ...this.prelude];
+        const lines = [...prelude];
+        this.segments.forEach((seg, i) => {
+          if (i > 0) lines.push(`// wait ${this.waits[i - 1]} frames`);
+          lines.push(...seg);
+        });
+        return {
+          lines,
+          diagnostics: this.diagnostics,
+          requires: [...this.requires],
+          parts: { prelude, segments: this.segments, waits: this.waits }
+        };
+      }
+      // wait(n) as a statement (not shadowed by a local of that name).
+      isWait(st) {
+        return st.type === "CallStatement" && st.expression.type === "CallExpression" && st.expression.base.type === "Identifier" && st.expression.base.name === "wait" && !this.lookup("wait");
+      }
+      waitStatement(s) {
+        const call = s.expression;
+        if (this.scopes.length > 1 || this.fns.length) {
+          return this.error(s, "wait() is only supported at the top level of the script (not inside if/loops/functions)");
+        }
+        const a = call.arguments;
+        if (a.length !== 1 || a[0].type !== "NumericLiteral" || isFloatRaw(a[0].raw) || a[0].value < 0 || a[0].value > 3600) {
+          return this.error(s, "wait() takes one integer literal, the number of frames (0..3600)");
+        }
+        this.waits.push(a[0].value);
+        this.segments.push(this.lines = []);
       }
       statements(list) {
         for (const s of list) this.statement(s);
@@ -2083,13 +2124,13 @@ var require_emitter = __commonJS({
           case "AssignmentStatement":
             return this.assignment(s);
           case "CallStatement":
-            return this.callStatement(s);
+            return this.isWait(s) ? this.waitStatement(s) : this.callStatement(s);
           case "IfStatement":
             return this.ifStatement(s);
           case "WhileStatement":
             return this.whileStatement(s);
           case "FunctionDeclaration":
-            return this.functionDeclaration(s);
+            return this.hoisted(() => this.functionDeclaration(s));
           case "ReturnStatement":
             return this.returnStatement(s);
           case "RepeatStatement":
@@ -2104,6 +2145,18 @@ var require_emitter = __commonJS({
             this.error(s, `unsupported statement: ${s.type}`);
         }
       }
+      // In suspend mode top-level function definitions go to the function-scope
+      // prelude so every segment can see them.
+      hoisted(fn) {
+        if (!this.suspend || this.scopes.length > 1 || this.fns.length) return fn();
+        const saved = this.lines;
+        this.lines = this.prelude;
+        try {
+          return fn();
+        } finally {
+          this.lines = saved;
+        }
+      }
       localStatement(s) {
         if (s.variables.length !== s.init.length) {
           return this.error(s, "local needs exactly one initial value per variable");
@@ -2113,7 +2166,12 @@ var require_emitter = __commonJS({
           const { code, type } = inits[i];
           if (!type) return;
           const cname = this.declare(v, v.name, type);
-          this.out(`${CTYPE[type]} ${cname} = ${code};`);
+          if (this.suspend && this.scopes.length === 1 && !this.fns.length) {
+            this.prelude.push(`static ${CTYPE[type]} ${cname};`);
+            this.out(`${cname} = ${code};`);
+          } else {
+            this.out(`${CTYPE[type]} ${cname} = ${code};`);
+          }
         });
       }
       // Assignment target -> { code, type } or null (error reported).
@@ -2156,7 +2214,7 @@ var require_emitter = __commonJS({
         this.out("{");
         this.depth++;
         const temps = values.map((v, i) => {
-          const tmp = `t${++this.uid}`;
+          const tmp = `t${this.tag()}`;
           this.out(`${CTYPE[v.type]} ${tmp} = ${v.code};`);
           return tmp;
         });
@@ -2174,11 +2232,11 @@ var require_emitter = __commonJS({
         if (s.parameters.some((p) => p.type !== "Identifier")) {
           return this.error(s, "varargs are not supported");
         }
-        const name2 = s.identifier.name;
-        const fn = { name: name2, ret: void 0, done: false };
+        const name = s.identifier.name;
+        const fn = { name, ret: void 0, done: false };
         const entry = this.scopes[this.scopes.length - 1];
-        fn.cname = `${name2}_${++this.uid}`;
-        entry.set(name2, { cname: fn.cname, fn });
+        fn.cname = `${name}_${this.tag()}`;
+        entry.set(name, { cname: fn.cname, fn });
         const outer = { lines: this.lines, depth: this.depth };
         this.lines = [];
         this.depth = outer.depth + 1;
@@ -2188,7 +2246,7 @@ var require_emitter = __commonJS({
         this.statements(s.body);
         const last = s.body[s.body.length - 1];
         if (fn.ret && fn.ret !== "void" && (!last || last.type !== "ReturnStatement")) {
-          this.error(s, `function '${name2}' returns a value, so its last statement must be a return`);
+          this.error(s, `function '${name}' returns a value, so its last statement must be a return`);
         }
         this.fns.pop();
         this.scopes.pop();
@@ -2299,7 +2357,7 @@ var require_emitter = __commonJS({
           if (step === 0 || !Number.isInteger(step)) this.error(s.step, "for step must be a non-zero integer");
         }
         if (!start.type || !limit.type) return;
-        const n = ++this.uid;
+        const n = this.tag();
         const cmp = step > 0 ? "<=" : ">=";
         this.out(
           `for (s32 i${n} = ${start.code}, lim${n} = ${limit.code}; i${n} ${cmp} lim${n}; i${n} += ${step}) {`
@@ -2363,12 +2421,12 @@ var require_emitter = __commonJS({
       }
       // Named engine variable (an event variable field): resolved by the host
       // through opts.globals, which returns the C lvalue. Always an int (s16).
-      global(name2) {
-        if (!this.globalCache.has(name2)) {
-          const code = this.globals(name2);
-          this.globalCache.set(name2, code ? { cname: code, type: "int", engine: name2 } : null);
+      global(name) {
+        if (!this.globalCache.has(name)) {
+          const code = this.globals(name);
+          this.globalCache.set(name, code ? { cname: code, type: "int", engine: name } : null);
         }
-        return this.globalCache.get(name2);
+        return this.globalCache.get(name);
       }
       unary(e) {
         if (e.operator === "-" && e.argument.type === "NumericLiteral") {
@@ -2548,16 +2606,16 @@ var require_emitter = __commonJS({
           this.error(e, "string/table calls are not supported");
           return null;
         }
-        const name2 = this.qualifiedName(e.base);
-        const local = e.base.type === "Identifier" ? this.lookup(name2) : null;
+        const name = this.qualifiedName(e.base);
+        const local = e.base.type === "Identifier" ? this.lookup(name) : null;
         if (local && local.fn) return this.callLocal(e, local.fn);
-        const binding = name2 && this.bindings[name2];
+        const binding = name && this.bindings[name];
         if (!binding) {
-          this.error(e, `unknown function '${name2 || "?"}' (no binding)`);
+          this.error(e, `unknown function '${name || "?"}' (no binding)`);
           return null;
         }
         if (e.arguments.length !== binding.params.length) {
-          this.error(e, `${name2} takes ${binding.params.length} argument(s), got ${e.arguments.length}`);
+          this.error(e, `${name} takes ${binding.params.length} argument(s), got ${e.arguments.length}`);
           return null;
         }
         const vals = e.arguments.map((a) => this.expr(a));
@@ -2567,7 +2625,7 @@ var require_emitter = __commonJS({
           if (!r.type) return null;
           if (want === "num") {
             if (r.type !== "int" && r.type !== "fix") {
-              this.error(e.arguments[i], `${name2} argument ${i + 1} must be a number, got ${r.type}`);
+              this.error(e.arguments[i], `${name} argument ${i + 1} must be a number, got ${r.type}`);
               return null;
             }
             return anyFix && binding.returns === "num" ? this.toFix(r).code : r.code;
@@ -2575,7 +2633,7 @@ var require_emitter = __commonJS({
           if (r.type !== want) {
             const widened = this.coerce(r, want);
             if (!widened) {
-              this.error(e.arguments[i], `${name2} argument ${i + 1} must be ${want}, got ${r.type}`);
+              this.error(e.arguments[i], `${name} argument ${i + 1} must be ${want}, got ${r.type}`);
               return null;
             }
             return widened.code;
@@ -2587,7 +2645,7 @@ var require_emitter = __commonJS({
         const code = fmt ? fmt.replace(/\$(\d+)/g, (_, n) => args[n - 1]) : `${binding.c}(${args.join(", ")})`;
         const type = binding.returns === "num" ? anyFix ? "fix" : "int" : binding.returns;
         if (binding.prototype) this.protos.add(binding.prototype);
-        return { code, type, requires: binding.requires, name: name2 };
+        return { code, type, requires: binding.requires, name };
       }
     };
     function bad() {
@@ -2671,7 +2729,7 @@ var require_cdecl = __commonJS({
         const line = idx + 1;
         const p = PROTO.exec(m[1]);
         if (!p) return errors.push({ line, message: `bad C declaration '${m[1]}' (expected: --@c type name(type arg, ...))` });
-        const [, retName, name2, rawParams] = p;
+        const [, retName, name, rawParams] = p;
         const returns = retName === "void" ? "void" : TYPES[retName];
         if (!returns) return errors.push({ line, message: `unsupported return type '${retName}' (void, s16, int, bool, ff16)` });
         const params = [];
@@ -2684,10 +2742,10 @@ var require_cdecl = __commonJS({
             params.push(t);
           }
         }
-        if (bindings[name2]) return errors.push({ line, message: `'${name2}' declared twice` });
+        if (bindings[name]) return errors.push({ line, message: `'${name}' declared twice` });
         const ctypes = params.map((t) => CTYPES[t]).join(", ") || "void";
         const cret = returns === "void" ? "void" : CTYPES[returns];
-        bindings[name2] = { c: name2, params, returns, prototype: `extern ${cret} ${name2}(${ctypes});` };
+        bindings[name] = { c: name, params, returns, prototype: `extern ${cret} ${name}(${ctypes});` };
       });
       return { bindings, errors };
     }
@@ -2702,17 +2760,17 @@ var require_transpile = __commonJS({
     var { emit } = require_emitter();
     var { bindings } = require_bindings();
     var { extractDecls } = require_cdecl();
-    function transpile2(code, opts = {}) {
+    function transpile(code, opts = {}) {
       const decls = extractDecls(code);
       if (decls.errors.length) {
         return { lines: [], diagnostics: decls.errors.map((e) => ({ severity: "error", ...e })) };
       }
       const base = opts.bindings || bindings;
-      for (const name2 of Object.keys(decls.bindings)) {
-        if (base[name2]) {
+      for (const name of Object.keys(decls.bindings)) {
+        if (base[name]) {
           return {
             lines: [],
-            diagnostics: [{ severity: "error", line: 0, message: `'${name2}' is already a built-in binding` }]
+            diagnostics: [{ severity: "error", line: 0, message: `'${name}' is already a built-in binding` }]
           };
         }
       }
@@ -2724,13 +2782,14 @@ var require_transpile = __commonJS({
           diagnostics: [{ severity: "error", ...parsed.error }]
         };
       }
-      const result = emit(parsed.ast, merged, { globals: opts.globals });
+      const result = emit(parsed.ast, merged, { globals: opts.globals, prefix: opts.prefix });
       if (result.diagnostics.some((d) => d.severity === "error")) {
         result.lines = [];
+        delete result.parts;
       }
       return result;
     }
-    module2.exports = { transpile: transpile2 };
+    module2.exports = { transpile };
   }
 });
 
@@ -2738,7 +2797,7 @@ var require_transpile = __commonJS({
 var require_varFields = __commonJS({
   "src/varFields.js"(exports2, module2) {
     var VAR_SLOTS = ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8"];
-    var varFields2 = (lang) => VAR_SLOTS.map((key) => ({
+    var varFields = (lang) => VAR_SLOTS.map((key) => ({
       key,
       label: `${lang} variable ${key}`,
       description: `Engine variable that ${lang} code reads and writes as '${key}'`,
@@ -2746,51 +2805,79 @@ var require_varFields = __commonJS({
       defaultValue: "LAST_VARIABLE",
       width: "50%"
     }));
-    var resolver2 = (input, variableAccess) => (name2) => VAR_SLOTS.includes(name2) && input[name2] ? variableAccess(input[name2]) : null;
-    module2.exports = { VAR_SLOTS, varFields: varFields2, resolver: resolver2 };
+    var resolver = (input, variableAccess) => (name) => VAR_SLOTS.includes(name) && input[name] ? variableAccess(input[name]) : null;
+    module2.exports = { VAR_SLOTS, varFields, resolver };
+  }
+});
+
+// src/luaEvent.js
+var require_luaEvent = __commonJS({
+  "src/luaEvent.js"(exports2, module2) {
+    var { transpile } = require_transpile();
+    var { varFields, resolver } = require_varFields();
+    var eventCounter = 0;
+    function createLuaEvent2({ id, name, canWait }) {
+      const fields = [
+        ...varFields("Lua"),
+        {
+          key: "code",
+          label: "Lua code",
+          type: "code",
+          codeLanguage: "lua",
+          defaultValue: "",
+          flexBasis: "100%"
+        }
+      ];
+      const compile = (input, helpers) => {
+        const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait } = helpers;
+        const code = String(input.code || "").trimEnd();
+        if (!code) return;
+        const globals = resolver(input, variableAccess);
+        let result = transpile(code, { globals });
+        const suspended = result.parts && result.parts.waits.length > 0;
+        if (suspended && result.lines.length) {
+          if (!canWait) {
+            warnings(`${name}: wait() needs the "Lua Script (can wait)" event`);
+            return;
+          }
+          result = transpile(code, { globals, prefix: `e${++eventCounter}_` });
+        }
+        for (const d of result.diagnostics) {
+          warnings(`${name} line ${d.line}: ${d.message}`);
+        }
+        if (!result.lines.length) return;
+        for (const macro of result.requires || []) registerCDefine(macro.replace(/^TBCE_/, ""));
+        cmnt("Lua Script");
+        const block = (lines) => {
+          emitStmt(stmtRaw("{"));
+          for (const line of lines) emitStmt(stmtRaw("  " + line));
+          emitStmt(stmtRaw("}"));
+        };
+        if (!suspended) {
+          startLine();
+          block(result.lines);
+          endLine(true);
+          return;
+        }
+        const { prelude, segments, waits } = result.parts;
+        segments.forEach((seg, i) => {
+          if (seg.length || i === 0 && prelude.length) {
+            startLine();
+            if (i === 0) for (const line of prelude) emitStmt(stmtRaw(line));
+            if (seg.length) block(seg);
+            endLine(true);
+          }
+          if (i < waits.length) wait({ type: "number", value: waits[i] }, "frames");
+        });
+      };
+      const event = { id, name, groups: ["EVENT_GROUP_PLUGINS"], fields, compile };
+      if (canWait) event.asyncEvent = true;
+      return event;
+    }
+    module2.exports = { createLuaEvent: createLuaEvent2 };
   }
 });
 
 // src/eventLua.js
-var { transpile } = require_transpile();
-var { varFields, resolver } = require_varFields();
-var id = "PLUGIN_LUA_SCRIPT";
-var groups = ["EVENT_GROUP_PLUGINS"];
-var name = "Lua Script";
-var fields = [
-  ...varFields("Lua"),
-  {
-    key: "code",
-    label: "Lua code",
-    type: "code",
-    codeLanguage: "lua",
-    defaultValue: "",
-    flexBasis: "100%"
-  }
-];
-var compile = (input, helpers) => {
-  const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine } = helpers;
-  const code = String(input.code || "").trimEnd();
-  if (!code) return;
-  const { lines, diagnostics, requires } = transpile(code, {
-    globals: resolver(input, variableAccess)
-  });
-  for (const d of diagnostics) {
-    warnings(`Lua Script line ${d.line}: ${d.message}`);
-  }
-  if (!lines.length) return;
-  for (const macro of requires || []) registerCDefine(macro.replace(/^TBCE_/, ""));
-  cmnt("Lua Script");
-  startLine();
-  emitStmt(stmtRaw("{"));
-  for (const line of lines) emitStmt(stmtRaw("  " + line));
-  emitStmt(stmtRaw("}"));
-  endLine(true);
-};
-module.exports = {
-  id,
-  name,
-  groups,
-  fields,
-  compile
-};
+var { createLuaEvent } = require_luaEvent();
+module.exports = createLuaEvent({ id: "PLUGIN_LUA_SCRIPT", name: "Lua Script", canWait: false });

@@ -84,15 +84,24 @@ Candidate work (not started, scope to be confirmed with the owner):
 3. Better diagnostics for C snippets (compile-check against the real TBCE headers with the engine's `m68k-elf-gcc`, the way `test/engine-headers.test.js` does).
 4. (verified) Plugin `engine/src/plugins/*.{c,h}` land in `src/plugins/` of the exported project and compile, but scene code does not include their headers: the event must emit prototypes itself.
 
-## Suspension design notes (milestone 6, not started)
+## Suspension (milestone 6, done for top-level waits)
 
-Read from `appData/engine/ScriptContext/TBCE_ScriptContext.{h,c}` (verified in source, not yet seen in a real export):
+Verified in a real export of an actor `onUpdate` script (2026-10-13). The engine compiles such a script to `bool actor_0_update(TBCE_ScriptContext* ctx)` with a jump table (`switch (ctx->pc) { case 1: goto ..._L1; ... }`), and each `wait` becomes:
 
-- A script is `bool cb(TBCE_ScriptContext* ctx)`; returning `true` means finished (`pc` reset to 0), `false` means call me again next frame.
-- State lives in the context: `pc` (resume point), `waitCounter` (frames, decremented by the engine before the callback runs again), `helperPC[]`/`depth` for nested script calls, `self`, `overlapping`.
-- `scene_N_start()` is a plain `void` function (seen in a real export), so waits only make sense in async scripts (actor/trigger/thread/timer/update), which use the callback form.
-- Helper names seen via `Object.keys(helpers)`: `getNextLabel`, `labelPreDefine`, `labelDefine`, `labelGoto`, `wait`. The engine's own compiler therefore numbers resume points itself.
+```
+TBCE_SetCtxWaitCounter(10);
+ctx->pc = 2; actor_0_update_L2:
+if ((TBCE_GetCtxWaitCounter() > 0)) { return false; }
+```
 
-Plan: split a Lua script at top-level `wait(n)` calls (statement level only, not inside loops at first). Segment k becomes a `case` guarded by `ctx->pc`; locals that live across a wait become `static` in the callback (shared across instances: document). The Lua event must call the engine helper `wait` between raw segments instead of inventing its own `pc` numbers.
+Engine facts: events that suspend export `asyncEvent: true`; `helpers.wait(scriptValue, "frames" | "time")` emits the block above and numbers the labels (the script value is `{type:"number", value:n}`, a bare number throws "Unrecognized ScriptValue type"). `scene_N_start()` is a plain `void` function without this machinery.
 
-Blocked on: one real export of a stock `wait` event inside an actor script (to see exact C: `switch (ctx->pc)`, macros, how `wait` helper formats). Needs a running Steam client for `md-engine export:source`.
+What we do:
+
+- Second event `PLUGIN_LUA_SCRIPT_ASYNC` "Lua Script (can wait)" (`asyncEvent: true`; built from `src/luaEvent.js`). The plain "Lua Script" event warns and emits nothing when the code has `wait`, because the flag is per event module and would make every script async.
+- `wait(n)`: statement at the top level of the Lua code only, `n` an integer literal 0..3600 frames. Not inside `if`/loops/functions (clear error).
+- The transpiler splits the code into segments. The event emits `startLine`, segment block, `endLine`, then calls the engine's `wait` helper, so the engine owns the `pc` numbering.
+- Top-level `local`s become `static` (they must survive `return false`), initialized in place; top-level `local function`s are hoisted to function scope. Static storage is shared by every instance of the script (an actor script used by several actors shares them). Names get a per-event prefix (`n_e1_3`) so several Lua events in one C function do not collide.
+- Differential-tested with `wait` as a no-op (same results as `lua5.4`); end to end: exported, built into a ROM.
+
+Not done: `wait` inside loops/ifs (needs per-iteration resume points), seconds (`"time"` units), waiting on tweens, threads, `wait` in scene start scripts (check how the engine builds an async scene start).

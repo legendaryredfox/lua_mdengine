@@ -13,6 +13,19 @@ const skip = !(have("lua5.4") && have("gcc")) && "needs lua5.4 and gcc";
 
 // Lua prelude: log(n) prints n. C side: TBCE_LogParam prints "%d\n".
 const programs = {
+  waits: `
+    local function twice(x) return x * 2 end
+    local n = 1
+    log(n)
+    wait(10)
+    n = twice(n) + 3
+    log(n)
+    for i = 1, 3 do n = n + i end
+    wait(5)
+    log(n)
+    local m = n * 2
+    wait(1)
+    log(m)`,
   fixed: `
     local f = 1.5
     local g = f * 2.5 + 1
@@ -136,7 +149,7 @@ for (const [name, lua] of Object.entries(programs)) {
   test(`differential: ${name}`, { skip }, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "luamd-"));
     const luaFile = path.join(dir, "p.lua");
-    fs.writeFileSync(luaFile, `local function log(n) print(n) end\n${lua}\n`);
+    fs.writeFileSync(luaFile, `local function log(n) print(n) end\nlocal function wait(n) end\n${lua}\n`);
     const expected = spawnSync("lua5.4", [luaFile], { encoding: "utf8" });
     assert.strictEqual(expected.status, 0, expected.stderr);
 
