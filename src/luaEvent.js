@@ -20,7 +20,7 @@ function createLuaEvent({ id, name, canWait }) {
   ];
 
   const compile = (input, helpers) => {
-    const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression, sceneSwitchUsingScriptValues, sceneRestart, actorMoveToScriptValues } = helpers;
+    const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression, sceneSwitchUsingScriptValues, sceneRestart, actorMoveToScriptValues, cameraScrollToScriptValues, cameraShakeScriptValue } = helpers;
 
     const code = String(input.code || "").trimEnd();
     if (!code) return;
@@ -47,6 +47,8 @@ function createLuaEvent({ id, name, canWait }) {
     const num = (value) => ({ type: "number", value });
     const engineCall = (m) => {
       if (m.fn === "sceneRestart") return sceneRestart();
+      if (m.fn === "cameraScrollTo") return cameraScrollToScriptValues(num(m.x), num(m.y), m.speed, "pixels");
+      if (m.fn === "cameraShake") return cameraShakeScriptValue(m.x, m.y, m.frames, num(m.magnitude), "frames");
       if (m.fn === "actorMoveTo") {
         const id = m.actor === "self" ? "$self$" : input[m.actor];
         return actorMoveToScriptValues(id, num(m.x), num(m.y), m.type, m.speed, false, "pixels");

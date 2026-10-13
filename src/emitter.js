@@ -12,7 +12,7 @@ const CTYPE = { int: "s16", bool: "bool", fix: "ff16" };
 // Marker line the event turns into the engine's wait helper call.
 const WAIT_MARK = "//@wait ";
 const WAIT_NAMES = new Set(["wait", "wait_seconds"]);
-const BLOCKING = new Set(["actor.move_to"]);
+const BLOCKING = new Set(["actor.move_to", "camera.scroll_to", "camera.shake_for"]);
 // Marker line for an engine helper call made by the event: JSON {fn, ...}.
 const CALL_MARK = "//@call ";
 

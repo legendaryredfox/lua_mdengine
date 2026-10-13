@@ -171,6 +171,42 @@ Object.assign(bindings, {
       return { fn: "actorMoveTo", actor: h.name, x, y, speed, type };
     },
   },
+  // Timed camera calls (engine helpers, blocking like actor.move_to; literals only).
+  "camera.scroll_to": {
+    params: ["int", "int", "int"],
+    returns: "void",
+    intrinsic(em, e, name) {
+      if (e.arguments.length !== 3) return em.error(e, `${name} takes 3 arguments (x, y, speed), got ${e.arguments.length}`), null;
+      if (em.fns.length) return em.error(e, `${name}() cannot be used inside a function`), null;
+      const x = em.literalArg(e.arguments[0], `${name} x`);
+      const y = em.literalArg(e.arguments[1], `${name} y`);
+      const speed = em.literalArg(e.arguments[2], `${name} speed`);
+      if (speed !== null && speed < 1) em.error(e.arguments[2], `${name} speed must be at least 1`);
+      if (x === null || y === null || speed === null || speed < 1) return null;
+      em.waits++;
+      return { fn: "cameraScrollTo", x, y, speed };
+    },
+  },
+  "camera.shake_for": {
+    params: ["int", "int", "bool", "bool"],
+    returns: "void",
+    intrinsic(em, e, name) {
+      if (e.arguments.length !== 4) return em.error(e, `${name} takes 4 arguments (frames, magnitude, horizontal, vertical), got ${e.arguments.length}`), null;
+      if (em.fns.length) return em.error(e, `${name}() cannot be used inside a function`), null;
+      const frames = em.literalArg(e.arguments[0], `${name} frames`);
+      const magnitude = em.literalArg(e.arguments[1], `${name} magnitude`);
+      const flags = [2, 3].map((i) => {
+        const a = e.arguments[i];
+        if (a.type !== "BooleanLiteral") return em.error(a, `${name} horizontal/vertical must be true or false`), null;
+        return a.value;
+      });
+      if (frames !== null && (frames < 1 || frames > 3600)) em.error(e.arguments[0], `${name} frames must be 1..3600`);
+      if (magnitude !== null && (magnitude < 1 || magnitude > 255)) em.error(e.arguments[1], `${name} magnitude must be 1..255`);
+      if (frames === null || magnitude === null || flags.includes(null) || frames < 1 || frames > 3600 || magnitude < 1 || magnitude > 255) return null;
+      em.waits++;
+      return { fn: "cameraShake", frames, magnitude, x: flags[0], y: flags[1] };
+    },
+  },
   "scene.restart": {
     params: [],
     returns: "void",

@@ -52,6 +52,7 @@ function generate() {
     "- `wait(frames)`: integer literal 0..3600, only in the \"Lua Script (can wait)\" event; allowed inside `if` and loops, not inside functions.",
     "- `wait_seconds(s)`: number literal 0..60 (e.g. `0.5`), same rules, uses the engine's time unit.",
     "- `actor.move_to(a, x, y, speed[, MOVE_*])` blocks like a wait (literals only; \"can wait\" event).",
+    "- `camera.scroll_to(x, y, speed)` and `camera.shake_for(frames, magnitude, horizontal, vertical)` block like a wait (literals only; \"can wait\" event).",
     "- `--@c type name(type arg, ...)`: declare your own C function (types `s16`/`int`, `bool`, `ff16`; `void` return) and call it by name.",
     ""
   );

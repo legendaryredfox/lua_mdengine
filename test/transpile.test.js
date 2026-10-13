@@ -428,3 +428,25 @@ test("nested unary minus does not become a decrement", () => {
     "s16 c_3 = (-(-3));",
   ]);
 });
+
+test("timed camera calls are blocking call markers", () => {
+  const r = transpile("camera.scroll_to(160, -8, 2)\ncamera.shake_for(30, 5, true, false)");
+  assert.deepStrictEqual(r.diagnostics, []);
+  assert.strictEqual(r.waits, 2);
+  assert.deepStrictEqual(r.lines, [
+    '//@call {"fn":"cameraScrollTo","x":160,"y":-8,"speed":2}',
+    '//@call {"fn":"cameraShake","frames":30,"magnitude":5,"x":true,"y":false}',
+  ]);
+  const bad = (lua, re) => {
+    const x = transpile(lua);
+    assert.deepStrictEqual(x.lines, []);
+    assert.ok(x.diagnostics.some((d) => re.test(d.message)), JSON.stringify(x.diagnostics));
+  };
+  bad("camera.scroll_to(1, 2)", /takes 3 arguments/);
+  bad("camera.scroll_to(1, 2, 0)", /at least 1/);
+  bad("local n = 1\ncamera.scroll_to(n, 2, 1)", /x must be an integer literal/);
+  bad("camera.shake_for(0, 5, true, true)", /frames must be 1\.\.3600/);
+  bad("camera.shake_for(5, 300, true, true)", /magnitude must be 1\.\.255/);
+  bad("camera.shake_for(5, 5, 1, true)", /true or false/);
+  bad("local function f() camera.scroll_to(1, 1, 1) end", /cannot be used inside a function/);
+});

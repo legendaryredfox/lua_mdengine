@@ -176,3 +176,19 @@ end`,
   );
   assert.deepStrictEqual(run(1500), [100, 40]);
 });
+
+test("emulator: timed camera shake and scroll block the script", { skip, timeout: 700000 }, () => {
+  const run = build(
+    `if v2 == 0 then
+  v1 = 1
+  camera.shake_for(600, 3, true, true)
+  v1 = 2
+  camera.scroll_to(60, 40, 1)
+  v1 = 3
+  v2 = 1
+end`,
+    { actor: true }
+  );
+  assert.deepStrictEqual(run(SETTLED), [1, 0]); // still shaking (600 frames)
+  assert.deepStrictEqual(run(3000), [3, 1]); // shake over, scroll done
+});
