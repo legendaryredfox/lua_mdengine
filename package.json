@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node tools/build.js",
     "test": "node --test test/*.test.js",
-    "docs": "node tools/gen-api.js"
+    "docs": "node tools/gen-api.js",
+    "package": "npm run build && node tools/package.js"
   },
   "author": "",
   "license": "ISC",

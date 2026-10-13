@@ -29,7 +29,7 @@ Unsupported syntax must produce a clear compile warning with line numbers, never
 5. **Bindings**: start with what stock events already emit (read their `compile()` call sites).
 6. **Suspension**: design how `wait`/tween style calls work (`TBCE_ScriptContext` async). Maybe split a Lua script at wait points into multiple callbacks.
 7. **Editor polish**: Lua highlighting for the code field if possible without patching the app. Likely not possible (Prism grammar is bundled), so skip.
-8. **Distribution**: package for the plugin repository format (`repository.json`).
+8. **Distribution** (done as far as verifiable): `npm run package` zips `plugin/`; the official repository format is documented in `PUBLISHING.md`. Submitting is the owner's call.
 
 ## Risks
 
