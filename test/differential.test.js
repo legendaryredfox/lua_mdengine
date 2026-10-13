@@ -13,6 +13,22 @@ const skip = !(have("lua5.4") && have("gcc")) && "needs lua5.4 and gcc";
 
 // Lua prelude: log(n) prints n. C side: TBCE_LogParam prints "%d\n".
 const programs = {
+  fixed: `
+    local f = 1.5
+    local g = f * 2.5 + 1
+    log(math.floor(g * 4))
+    log(math.floor(g))
+    local h = -0.25
+    log(math.floor(h))
+    local q = 7 / 2
+    log(math.floor(q * 2))
+    log(math.floor(10 / 4 / 0.5))
+    local r = 3 / f
+    log(math.floor(r * 10))
+    f = 3
+    if f > 2.5 and f < 4 then log(1) end
+    if g >= 4 then log(2) end
+    log(math.floor(-g))`,
   functions: `
     local function fact(n)
       if n <= 1 then return 1 end
@@ -129,7 +145,7 @@ for (const [name, lua] of Object.entries(programs)) {
     const cFile = path.join(dir, "p.c");
     fs.writeFileSync(
       cFile,
-      `#include <stdio.h>\n#include <stdint.h>\n#include <stdbool.h>\ntypedef int16_t s16;\ntypedef int32_t s32;\n` +
+      `#include <stdio.h>\n#include <stdint.h>\n#include <stdbool.h>\ntypedef int16_t s16;\ntypedef int16_t ff16;\ntypedef int32_t s32;\n` +
         `#define TBCE_Abs(VAL) (((VAL) < 0)?-(VAL):(VAL))\n#define TBCE_Min(A,B) (((A)<(B))?(A):(B))\n` +
         `#define TBCE_Max(A,B) (((A)>(B))?(A):(B))\n` +
         `#define TBCE_Clamp(VAL, MIN, MAX) TBCE_Min( MAX, TBCE_Max(MIN, VAL) )\n` +

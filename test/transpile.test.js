@@ -70,7 +70,7 @@ test("shadowing in same scope gets unique C names", () => {
 test("errors: condition must be bool", () => {
   fails("local x = 1\nif x then end", /condition must be boolean/);
 });
-test("errors: float", () => fails("local x = 1.5", /floats/));
+test("errors: fixed point out of range", () => fails("local x = 200.5", /fixed point value out of range/));
 test("errors: out of range", () => fails("local x = 40000", /16 bits/));
 test("errors: unknown function", () => fails("foo()", /unknown function 'foo'/));
 test("errors: unknown variable", () => fails("x = 1", /unknown variable/));
@@ -83,7 +83,7 @@ test("errors: syntax error has line", () => {
 });
 test("errors: bad arg count", () => fails("log(1, 2)", /takes 1 argument/));
 test("errors: no partial output", () => {
-  const r = transpile("local a = 1\nlocal b = 1.5");
+  const r = transpile("local a = 1\nlocal b = 40000");
   assert.deepStrictEqual(r.lines, []);
 });
 
@@ -156,7 +156,7 @@ test("math bindings", () => {
     "s16 x_1 = (s16)TBCE_Clamp((s16)TBCE_Abs(-3), 0, 2);",
   ]);
   fails("local x = math.min(1)", /takes 2 argument/);
-  fails("local x = math.abs(true)", /must be int/);
+  fails("local x = math.abs(true)", /must be a number/);
 });
 
 test("trig bindings", () => {
@@ -191,4 +191,21 @@ test("function errors", () => {
   fails("local function f(x) end\nf(true)", /must be int/);
   fails("local function f(x) end\nf(1, 2)", /takes 1 argument/);
   fails("local function f() end\nlocal y = f", /functions are not values/);
+});
+
+test("fixed point", () => {
+  assert.deepStrictEqual(ok("local f = 1.5\nlocal g = f * 2.5 + 1\nf = 3\nlocal h = -0.5"), [
+    "ff16 f_1 = 384;",
+    "ff16 g_2 = (s16)((s16)(((s32)f_1 * 640) >> 8) + 256);",
+    "f_1 = 768;",
+    "ff16 h_3 = -128;",
+  ]);
+  assert.deepStrictEqual(ok("local a = 7\nlocal q = a / 2"), [
+    "s16 a_1 = 7;",
+    "ff16 q_2 = (s16)(((s32)a_1 << 8) / 2);",
+  ]);
+  fails("local f = 1.5\nlocal i = f // 2", /needs integers/);
+  fails("local f = 1.5\nvar[0] = f", /engine variables hold integers/);
+  fails("local i = 1\ni = 1.5", /type mismatch/);
+  fails("local f = 1.5\nif f then end", /condition must be boolean/);
 });

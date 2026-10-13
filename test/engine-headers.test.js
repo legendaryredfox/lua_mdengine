@@ -105,3 +105,12 @@ test("local functions (nested C functions) compile against real headers", { skip
   );
   assert.strictEqual(r.status, 0, r.stderr);
 });
+
+test("fixed point compiles against real headers", { skip }, () => {
+  const dir = setup("");
+  const r = compileLua(
+    dir,
+    "local f = 1.5\nlocal function half(x) return x / 2 end\nlocal g = f * 2.5 + math.abs(-1)\nvar[0] = math.floor(g) + math.ceil(half(3))"
+  );
+  assert.strictEqual(r.status, 0, r.stderr);
+});

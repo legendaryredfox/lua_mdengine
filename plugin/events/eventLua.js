@@ -2001,7 +2001,11 @@ var require_emitter = __commonJS({
   "src/emitter.js"(exports2, module2) {
     var INT_MIN = -32768;
     var INT_MAX = 32767;
-    var CTYPE = { int: "s16", bool: "bool" };
+    var FIX_MIN = INT_MIN;
+    var FIX_MAX = INT_MAX;
+    var FIX_SHIFT = 8;
+    var CTYPE = { int: "s16", bool: "bool", fix: "ff16" };
+    var isFloatRaw = (raw) => /[.eE]/.test(raw.replace(/^0[xX]/, ""));
     var ARITH = { "+": "+", "-": "-", "*": "*" };
     var COMPARE = { "<": "<", "<=": "<=", ">": ">", ">=": ">=", "==": "==", "~=": "!=" };
     var BITWISE = { "&": "&", "|": "|", "~": "^", "<<": "<<", ">>": ">>" };
@@ -2135,11 +2139,11 @@ var require_emitter = __commonJS({
       }
       // Returns false (after reporting) when value cannot be stored in target.
       storable(node, tgt, val) {
-        if (tgt.type === val.type) return true;
+        if (tgt.type === val.type || this.coerce(val, tgt.type)) return true;
         if (tgt.name) {
           this.error(node, `type mismatch: '${tgt.name}' is ${tgt.type}, value is ${val.type}`);
         } else {
-          this.error(node, "engine variables hold integers");
+          this.error(node, "engine variables hold integers (use math.floor on fixed point)");
         }
         return false;
       }
@@ -2151,6 +2155,7 @@ var require_emitter = __commonJS({
         const values = s.init.map((e) => this.expr(e));
         if (targets.some((t) => !t) || values.some((v) => !v.type)) return;
         if (!targets.every((t, i) => this.storable(s, t, values[i]))) return;
+        values.forEach((v, i) => values[i] = this.coerce(v, targets[i].type));
         if (targets.length === 1) return this.out(`${targets[0].code} = ${values[0].code};`);
         this.out("{");
         this.depth++;
@@ -2195,7 +2200,7 @@ var require_emitter = __commonJS({
         const body = this.lines;
         this.lines = outer.lines;
         this.depth = outer.depth;
-        const ret = fn.ret === "int" ? "s16" : fn.ret === "bool" ? "bool" : "void";
+        const ret = CTYPE[fn.ret] || "void";
         const params = fn.params.length ? fn.params.map((c) => `s16 ${c}`).join(", ") : "void";
         this.out(`${ret} ${fn.cname}(${params}) {`);
         this.lines.push(...body);
@@ -2212,6 +2217,10 @@ var require_emitter = __commonJS({
           if (!r.type) return;
           type = r.type;
           code = ` ${r.code}`;
+          if (fn.ret === "fix" && type === "int") {
+            type = "fix";
+            code = ` ${this.toFix(r).code}`;
+          }
         }
         if (fn.ret === void 0) fn.ret = type;
         else if (fn.ret !== type) {
@@ -2312,10 +2321,7 @@ var require_emitter = __commonJS({
       expr(e) {
         switch (e.type) {
           case "NumericLiteral": {
-            if (!Number.isInteger(e.value) || /[.eE]/.test(e.raw.replace(/^0[xX]/, ""))) {
-              this.error(e, "floats are not supported yet (integers only)");
-              return { code: "0", type: null };
-            }
+            if (isFloatRaw(e.raw)) return this.fixLiteral(e, e.value);
             if (e.value < INT_MIN || e.value > INT_MAX) {
               this.error(e, `integer ${e.raw} does not fit in 16 bits (${INT_MIN}..${INT_MAX})`);
               return { code: "0", type: null };
@@ -2373,10 +2379,12 @@ var require_emitter = __commonJS({
         return { code: `TBCE_Variables[${n.value}]`, type: "int" };
       }
       unary(e) {
-        if (e.operator === "-" && e.argument.type === "NumericLiteral" && Number.isInteger(e.argument.value)) {
-          const v = -e.argument.value;
+        if (e.operator === "-" && e.argument.type === "NumericLiteral") {
+          const arg = e.argument;
+          if (isFloatRaw(arg.raw)) return this.fixLiteral(e, -arg.value);
+          const v = -arg.value;
           if (v < INT_MIN || v > INT_MAX) {
-            this.error(e, `integer -${e.argument.raw} does not fit in 16 bits (${INT_MIN}..${INT_MAX})`);
+            this.error(e, `integer -${arg.raw} does not fit in 16 bits (${INT_MIN}..${INT_MAX})`);
             return bad();
           }
           return { code: String(v), type: "int" };
@@ -2385,6 +2393,7 @@ var require_emitter = __commonJS({
         if (!a.type) return a;
         switch (e.operator) {
           case "-":
+            if (a.type === "fix") return { code: `(-${a.code})`, type: "fix" };
             return this.need(e.argument, a, "int") ? { code: `(-${a.code})`, type: "int" } : bad();
           case "~":
             return this.need(e.argument, a, "int") ? { code: `(s16)(~${a.code})`, type: "int" } : bad();
@@ -2395,14 +2404,59 @@ var require_emitter = __commonJS({
             return bad();
         }
       }
+      // Fixed point literal -> raw 8.8 value (rounded to nearest step of 1/256).
+      fixLiteral(node, value) {
+        const raw = Math.round(value * (1 << FIX_SHIFT));
+        if (!Number.isFinite(raw) || raw < FIX_MIN || raw > FIX_MAX) {
+          this.error(node, `fixed point value out of range (${FIX_MIN / 256}..${FIX_MAX / 256})`);
+          return bad();
+        }
+        return { code: String(raw), type: "fix" };
+      }
+      // int -> fix (Lua promotes int to float when mixed with a float).
+      toFix(r) {
+        if (r.type !== "int") return r;
+        if (/^-?\d+$/.test(r.code)) {
+          const raw = Number(r.code) * (1 << FIX_SHIFT);
+          if (raw >= FIX_MIN && raw <= FIX_MAX) return { code: String(raw), type: "fix" };
+        }
+        return { code: `(s16)(${r.code} << ${FIX_SHIFT})`, type: "fix" };
+      }
+      // Value r stored into a slot of type `type`: ints widen to fix, nothing else.
+      coerce(r, type) {
+        if (r.type === type) return r;
+        if (type === "fix" && r.type === "int") return this.toFix(r);
+        return null;
+      }
       binary(e) {
         const l = this.expr(e.left);
         const r = this.expr(e.right);
         if (!l.type || !r.type) return bad();
         const op = e.operator;
+        const numeric = (t) => t === "int" || t === "fix";
+        const anyFix = l.type === "fix" || r.type === "fix";
+        if (anyFix && (ARITH[op] || op === "/" || COMPARE[op])) {
+          if (!numeric(l.type) || !numeric(r.type)) {
+            if (COMPARE[op]) {
+              this.error(e, `cannot compare ${l.type} with ${r.type}`);
+            } else {
+              this.error(e, `expected a number, got ${numeric(l.type) ? r.type : l.type}`);
+            }
+            return bad();
+          }
+          return this.fixBinary(e, op, l, r);
+        }
         if (ARITH[op]) {
           if (!this.need(e.left, l, "int") || !this.need(e.right, r, "int")) return bad();
           return { code: `(s16)(${l.code} ${ARITH[op]} ${r.code})`, type: "int" };
+        }
+        if (BITWISE[op] || op === "//" || op === "%") {
+          for (const [n, v] of [[e.left, l], [e.right, r]]) {
+            if (v.type === "fix") {
+              this.error(n, `operator '${op}' needs integers, got a fixed point number`);
+              return bad();
+            }
+          }
         }
         if (BITWISE[op]) {
           if (!this.need(e.left, l, "int") || !this.need(e.right, r, "int")) return bad();
@@ -2423,12 +2477,38 @@ var require_emitter = __commonJS({
           }
           return { code: `(${l.code} ${COMPARE[op]} ${r.code})`, type: "bool" };
         }
-        if (op === "/" || op === "^") {
-          this.error(e, `operator '${op}' needs floats, not supported yet (use // for integer division)`);
+        if (op === "/") {
+          return this.fixBinary(e, op, l, r);
+        }
+        if (op === "^") {
+          this.error(e, "operator '^' is not supported (use repeated multiplication)");
           return bad();
         }
         this.error(e, `unsupported operator: ${op}`);
         return bad();
+      }
+      // Arithmetic and comparison where at least one side is fixed point, or
+      // int / int (always fixed point in Lua). Raw values are 8.8 in an s16.
+      fixBinary(e, op, l, r) {
+        const lf = l.type === "fix";
+        const rf = r.type === "fix";
+        if (COMPARE[op]) {
+          const a = this.toFix(l);
+          const b = this.toFix(r);
+          return { code: `(${a.code} ${COMPARE[op]} ${b.code})`, type: "bool" };
+        }
+        if (op === "+" || op === "-") {
+          const a = this.toFix(l);
+          const b = this.toFix(r);
+          return { code: `(s16)(${a.code} ${op} ${b.code})`, type: "fix" };
+        }
+        if (op === "*") {
+          if (lf && rf) return { code: `(s16)(((s32)${l.code} * ${r.code}) >> ${FIX_SHIFT})`, type: "fix" };
+          return { code: `(s16)(${l.code} * ${r.code})`, type: "fix" };
+        }
+        if (lf && !rf) return { code: `(s16)(${l.code} / ${r.code})`, type: "fix" };
+        const shift = !lf && rf ? 2 * FIX_SHIFT : FIX_SHIFT;
+        return { code: `(s16)(((s32)${l.code} << ${shift}) / ${r.code})`, type: "fix" };
       }
       logical(e) {
         const l = this.expr(e.left);
@@ -2488,17 +2568,29 @@ var require_emitter = __commonJS({
           this.error(e, `${name2} takes ${binding.params.length} argument(s), got ${e.arguments.length}`);
           return null;
         }
-        const args = e.arguments.map((a, i) => {
-          const r = this.expr(a);
-          if (r.type && r.type !== binding.params[i]) {
-            this.error(a, `${name2} argument ${i + 1} must be ${binding.params[i]}, got ${r.type}`);
+        const vals = e.arguments.map((a) => this.expr(a));
+        const anyFix = vals.some((v, i) => binding.params[i] === "num" && v.type === "fix");
+        const args = vals.map((r, i) => {
+          const want = binding.params[i];
+          if (!r.type) return null;
+          if (want === "num") {
+            if (r.type !== "int" && r.type !== "fix") {
+              this.error(e.arguments[i], `${name2} argument ${i + 1} must be a number, got ${r.type}`);
+              return null;
+            }
+            return anyFix && binding.returns === "num" ? this.toFix(r).code : r.code;
+          }
+          if (r.type !== want) {
+            this.error(e.arguments[i], `${name2} argument ${i + 1} must be ${want}, got ${r.type}`);
             return null;
           }
-          return r.type ? r.code : null;
+          return r.code;
         });
         if (args.some((a) => a === null)) return null;
-        const code = binding.format ? binding.format.replace(/\$(\d+)/g, (_, n) => args[n - 1]) : `${binding.c}(${args.join(", ")})`;
-        return { code, type: binding.returns, requires: binding.requires, name: name2 };
+        const fmt = anyFix && binding.formatFix ? binding.formatFix : binding.format;
+        const code = fmt ? fmt.replace(/\$(\d+)/g, (_, n) => args[n - 1]) : `${binding.c}(${args.join(", ")})`;
+        const type = binding.returns === "num" ? anyFix ? "fix" : "int" : binding.returns;
+        return { code, type, requires: binding.requires, name: name2 };
       }
     };
     function bad() {
@@ -2533,11 +2625,14 @@ var require_bindings = __commonJS({
       // arguments more than once, harmless today since no bound function with side
       // effects returns a value. Same names and results as Lua's math library for
       // in-range integers (Lua wraps at 64 bits, C at 16: math.abs(-32768) wraps).
-      "math.abs": { format: "(s16)TBCE_Abs($1)", params: ["int"], returns: "int" },
-      "math.min": { format: "(s16)TBCE_Min($1, $2)", params: ["int", "int"], returns: "int" },
-      "math.max": { format: "(s16)TBCE_Max($1, $2)", params: ["int", "int"], returns: "int" },
+      "math.abs": { format: "(s16)TBCE_Abs($1)", params: ["num"], returns: "num" },
+      "math.min": { format: "(s16)TBCE_Min($1, $2)", params: ["num", "num"], returns: "num" },
+      "math.max": { format: "(s16)TBCE_Max($1, $2)", params: ["num", "num"], returns: "num" },
       // Not in Lua: TBCE_Clamp(value, min, max).
-      "math.clamp": { format: "(s16)TBCE_Clamp($1, $2, $3)", params: ["int", "int", "int"], returns: "int" },
+      "math.clamp": { format: "(s16)TBCE_Clamp($1, $2, $3)", params: ["num", "num", "num"], returns: "num" },
+      // Fixed point (ff16, 8.8) to integer.
+      "math.floor": { format: "$1", formatFix: "(s16)($1 >> 8)", params: ["num"], returns: "int" },
+      "math.ceil": { format: "$1", formatFix: "(s16)(((s32)$1 + 255) >> 8)", params: ["num"], returns: "int" },
       // Trig (TBCE_Math.c): angles are DEGREES, any int (wrapped mod 360).
       // Not named sin/cos/atan: Lua's use radians and floats.
       "math.sin100": call("TBCE_Sin", ["int"], "int"),

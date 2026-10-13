@@ -4,7 +4,12 @@
 
 const INT_MIN = -32768;
 const INT_MAX = 32767;
-const CTYPE = { int: "s16", bool: "bool" };
+const FIX_MIN = INT_MIN;
+const FIX_MAX = INT_MAX;
+const FIX_SHIFT = 8; // ff16: 8.8 fixed point in an s16 (range -128..127.996, step 1/256)
+const CTYPE = { int: "s16", bool: "bool", fix: "ff16" };
+
+const isFloatRaw = (raw) => /[.eE]/.test(raw.replace(/^0[xX]/, ""));
 
 const ARITH = { "+": "+", "-": "-", "*": "*" };
 const COMPARE = { "<": "<", "<=": "<=", ">": ">", ">=": ">=", "==": "==", "~=": "!=" };
@@ -159,11 +164,11 @@ class Emitter {
 
   // Returns false (after reporting) when value cannot be stored in target.
   storable(node, tgt, val) {
-    if (tgt.type === val.type) return true;
+    if (tgt.type === val.type || this.coerce(val, tgt.type)) return true;
     if (tgt.name) {
       this.error(node, `type mismatch: '${tgt.name}' is ${tgt.type}, value is ${val.type}`);
     } else {
-      this.error(node, "engine variables hold integers");
+      this.error(node, "engine variables hold integers (use math.floor on fixed point)");
     }
     return false;
   }
@@ -176,6 +181,7 @@ class Emitter {
     const values = s.init.map((e) => this.expr(e));
     if (targets.some((t) => !t) || values.some((v) => !v.type)) return;
     if (!targets.every((t, i) => this.storable(s, t, values[i]))) return;
+    values.forEach((v, i) => (values[i] = this.coerce(v, targets[i].type)));
     if (targets.length === 1) return this.out(`${targets[0].code} = ${values[0].code};`);
     // Lua evaluates every value before assigning: go through temporaries.
     this.out("{");
@@ -225,7 +231,7 @@ class Emitter {
     this.lines = outer.lines;
     this.depth = outer.depth;
 
-    const ret = fn.ret === "int" ? "s16" : fn.ret === "bool" ? "bool" : "void";
+    const ret = CTYPE[fn.ret] || "void";
     const params = fn.params.length ? fn.params.map((c) => `s16 ${c}`).join(", ") : "void";
     this.out(`${ret} ${fn.cname}(${params}) {`);
     this.lines.push(...body);
@@ -243,6 +249,10 @@ class Emitter {
       if (!r.type) return;
       type = r.type;
       code = ` ${r.code}`;
+      if (fn.ret === "fix" && type === "int") {
+        type = "fix";
+        code = ` ${this.toFix(r).code}`;
+      }
     }
     if (fn.ret === undefined) fn.ret = type;
     else if (fn.ret !== type) {
@@ -358,10 +368,7 @@ class Emitter {
   expr(e) {
     switch (e.type) {
       case "NumericLiteral": {
-        if (!Number.isInteger(e.value) || /[.eE]/.test(e.raw.replace(/^0[xX]/, ""))) {
-          this.error(e, "floats are not supported yet (integers only)");
-          return { code: "0", type: null };
-        }
+        if (isFloatRaw(e.raw)) return this.fixLiteral(e, e.value);
         if (e.value < INT_MIN || e.value > INT_MAX) {
           this.error(e, `integer ${e.raw} does not fit in 16 bits (${INT_MIN}..${INT_MAX})`);
           return { code: "0", type: null };
@@ -422,10 +429,12 @@ class Emitter {
 
   unary(e) {
     // Fold negative literals so -32768 is accepted and output stays readable.
-    if (e.operator === "-" && e.argument.type === "NumericLiteral" && Number.isInteger(e.argument.value)) {
-      const v = -e.argument.value;
+    if (e.operator === "-" && e.argument.type === "NumericLiteral") {
+      const arg = e.argument;
+      if (isFloatRaw(arg.raw)) return this.fixLiteral(e, -arg.value);
+      const v = -arg.value;
       if (v < INT_MIN || v > INT_MAX) {
-        this.error(e, `integer -${e.argument.raw} does not fit in 16 bits (${INT_MIN}..${INT_MAX})`);
+        this.error(e, `integer -${arg.raw} does not fit in 16 bits (${INT_MIN}..${INT_MAX})`);
         return bad();
       }
       return { code: String(v), type: "int" };
@@ -434,6 +443,7 @@ class Emitter {
     if (!a.type) return a;
     switch (e.operator) {
       case "-":
+        if (a.type === "fix") return { code: `(-${a.code})`, type: "fix" };
         return this.need(e.argument, a, "int") ? { code: `(-${a.code})`, type: "int" } : bad();
       case "~":
         return this.need(e.argument, a, "int") ? { code: `(s16)(~${a.code})`, type: "int" } : bad();
@@ -445,15 +455,63 @@ class Emitter {
     }
   }
 
+  // Fixed point literal -> raw 8.8 value (rounded to nearest step of 1/256).
+  fixLiteral(node, value) {
+    const raw = Math.round(value * (1 << FIX_SHIFT));
+    if (!Number.isFinite(raw) || raw < FIX_MIN || raw > FIX_MAX) {
+      this.error(node, `fixed point value out of range (${FIX_MIN / 256}..${FIX_MAX / 256})`);
+      return bad();
+    }
+    return { code: String(raw), type: "fix" };
+  }
+
+  // int -> fix (Lua promotes int to float when mixed with a float).
+  toFix(r) {
+    if (r.type !== "int") return r;
+    if (/^-?\d+$/.test(r.code)) {
+      const raw = Number(r.code) * (1 << FIX_SHIFT);
+      if (raw >= FIX_MIN && raw <= FIX_MAX) return { code: String(raw), type: "fix" };
+    }
+    return { code: `(s16)(${r.code} << ${FIX_SHIFT})`, type: "fix" };
+  }
+
+  // Value r stored into a slot of type `type`: ints widen to fix, nothing else.
+  coerce(r, type) {
+    if (r.type === type) return r;
+    if (type === "fix" && r.type === "int") return this.toFix(r);
+    return null;
+  }
+
   binary(e) {
     const l = this.expr(e.left);
     const r = this.expr(e.right);
     if (!l.type || !r.type) return bad();
     const op = e.operator;
+    const numeric = (t) => t === "int" || t === "fix";
+    const anyFix = l.type === "fix" || r.type === "fix";
+    if (anyFix && (ARITH[op] || op === "/" || COMPARE[op])) {
+      if (!numeric(l.type) || !numeric(r.type)) {
+        if (COMPARE[op]) {
+          this.error(e, `cannot compare ${l.type} with ${r.type}`);
+        } else {
+          this.error(e, `expected a number, got ${numeric(l.type) ? r.type : l.type}`);
+        }
+        return bad();
+      }
+      return this.fixBinary(e, op, l, r);
+    }
     if (ARITH[op]) {
       if (!this.need(e.left, l, "int") || !this.need(e.right, r, "int")) return bad();
       // Lua wraps at 64 bits, C at 16: cast keeps results inside s16.
       return { code: `(s16)(${l.code} ${ARITH[op]} ${r.code})`, type: "int" };
+    }
+    if (BITWISE[op] || op === "//" || op === "%") {
+      for (const [n, v] of [[e.left, l], [e.right, r]]) {
+        if (v.type === "fix") {
+          this.error(n, `operator '${op}' needs integers, got a fixed point number`);
+          return bad();
+        }
+      }
     }
     if (BITWISE[op]) {
       if (!this.need(e.left, l, "int") || !this.need(e.right, r, "int")) return bad();
@@ -474,12 +532,42 @@ class Emitter {
       }
       return { code: `(${l.code} ${COMPARE[op]} ${r.code})`, type: "bool" };
     }
-    if (op === "/" || op === "^") {
-      this.error(e, `operator '${op}' needs floats, not supported yet (use // for integer division)`);
+    if (op === "/") {
+      // Lua's / is always float division: result is fixed point.
+      return this.fixBinary(e, op, l, r);
+    }
+    if (op === "^") {
+      this.error(e, "operator '^' is not supported (use repeated multiplication)");
       return bad();
     }
     this.error(e, `unsupported operator: ${op}`);
     return bad();
+  }
+
+  // Arithmetic and comparison where at least one side is fixed point, or
+  // int / int (always fixed point in Lua). Raw values are 8.8 in an s16.
+  fixBinary(e, op, l, r) {
+    const lf = l.type === "fix";
+    const rf = r.type === "fix";
+    if (COMPARE[op]) {
+      const a = this.toFix(l);
+      const b = this.toFix(r);
+      return { code: `(${a.code} ${COMPARE[op]} ${b.code})`, type: "bool" };
+    }
+    if (op === "+" || op === "-") {
+      const a = this.toFix(l);
+      const b = this.toFix(r);
+      return { code: `(s16)(${a.code} ${op} ${b.code})`, type: "fix" };
+    }
+    if (op === "*") {
+      // fix * int keeps the scale: no shift needed.
+      if (lf && rf) return { code: `(s16)(((s32)${l.code} * ${r.code}) >> ${FIX_SHIFT})`, type: "fix" };
+      return { code: `(s16)(${l.code} * ${r.code})`, type: "fix" };
+    }
+    // "/": result raw = (l / r) * 256, computed in 32 bits.
+    if (lf && !rf) return { code: `(s16)(${l.code} / ${r.code})`, type: "fix" };
+    const shift = !lf && rf ? 2 * FIX_SHIFT : FIX_SHIFT;
+    return { code: `(s16)(((s32)${l.code} << ${shift}) / ${r.code})`, type: "fix" };
   }
 
   logical(e) {
@@ -545,19 +633,33 @@ class Emitter {
       this.error(e, `${name} takes ${binding.params.length} argument(s), got ${e.arguments.length}`);
       return null;
     }
-    const args = e.arguments.map((a, i) => {
-      const r = this.expr(a);
-      if (r.type && r.type !== binding.params[i]) {
-        this.error(a, `${name} argument ${i + 1} must be ${binding.params[i]}, got ${r.type}`);
+    // "num" parameters take int or fixed point; mixed ints widen to fixed point.
+    const vals = e.arguments.map((a) => this.expr(a));
+    const anyFix = vals.some((v, i) => binding.params[i] === "num" && v.type === "fix");
+    const args = vals.map((r, i) => {
+      const want = binding.params[i];
+      if (!r.type) return null;
+      if (want === "num") {
+        if (r.type !== "int" && r.type !== "fix") {
+          this.error(e.arguments[i], `${name} argument ${i + 1} must be a number, got ${r.type}`);
+          return null;
+        }
+        return anyFix && binding.returns === "num" ? this.toFix(r).code : r.code;
+      }
+      if (r.type !== want) {
+        this.error(e.arguments[i], `${name} argument ${i + 1} must be ${want}, got ${r.type}`);
         return null;
       }
-      return r.type ? r.code : null;
+      return r.code;
     });
     if (args.some((a) => a === null)) return null;
-    const code = binding.format
-      ? binding.format.replace(/\$(\d+)/g, (_, n) => args[n - 1])
+    const fmt = anyFix && binding.formatFix ? binding.formatFix : binding.format;
+    const code = fmt
+      ? fmt.replace(/\$(\d+)/g, (_, n) => args[n - 1])
       : `${binding.c}(${args.join(", ")})`;
-    return { code, type: binding.returns, requires: binding.requires, name };
+    const type = binding.returns === "num" ? (anyFix ? "fix" : "int") : binding.returns;
+    return { code, type, requires: binding.requires, name };
+
   }
 }
 
