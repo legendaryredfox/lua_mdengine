@@ -101,3 +101,12 @@ test("fixed point compiles against real headers", { skip }, () => {
   );
   assert.strictEqual(r.status, 0, r.stderr);
 });
+
+test("user C function directives compile against real headers", { skip }, () => {
+  const dir = setup("#define TBCE_VARCOUNT 2");
+  const r = compileLua(
+    dir,
+    "--@c s16 limit(s16 v, s16 max)\n--@c void ping()\n--@c bool near(ff16 d)\nv1 = limit(v2, 5)\nif near(1.5) then ping() end"
+  );
+  assert.strictEqual(r.status, 0, r.stderr);
+});

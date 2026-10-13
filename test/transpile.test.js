@@ -220,3 +220,32 @@ test("transpile reports required engine modules", () => {
   assert.deepStrictEqual(transpile("camera.reset()\ncamera.stop_shake()").requires, ["TBCE_NEEDS_CAMERA"]);
   assert.deepStrictEqual(transpile("log(1)").requires, []);
 });
+
+test("user C function directives", () => {
+  assert.deepStrictEqual(
+    ok("--@c s16 limit(s16 v, s16 max)\n--@c void ping();\n--@c bool near(ff16 d)\nlocal x = limit(9, 5)\nping()\nif near(2) then ping() end\nping()"),
+    [
+      "extern s16 limit(s16, s16);",
+      "extern void ping(void);",
+      "extern bool near(ff16);",
+      "s16 x_1 = limit(9, 5);",
+      "ping();",
+      "if (near(512)) {",
+      "  ping();",
+      "}",
+      "ping();",
+    ]
+  );
+  // prototype only for functions actually called
+  assert.deepStrictEqual(ok("--@c void unused()\nlog(1)"), ['TBCE_LogParam("%d", 1);']);
+});
+
+test("user C function directive errors", () => {
+  fails("--@c char f(s16 a)\nlog(1)", /unsupported return type 'char'/);
+  fails("--@c void f(char a)\nlog(1)", /unsupported parameter/);
+  fails("--@c void f(\nlog(1)", /bad C declaration/);
+  fails("--@c void f()\n--@c void f()\nlog(1)", /declared twice/);
+  fails("--@c void log()\nlog(1)", /already a built-in binding/);
+  fails("--@c void f(s16 a)\nf(true)", /must be int/);
+  fails("--@c void f(s16 a)\nf()", /takes 1 argument/);
+});

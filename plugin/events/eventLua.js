@@ -2019,6 +2019,7 @@ var require_emitter = __commonJS({
         this.scopes = [];
         this.uid = 0;
         this.globalCache = /* @__PURE__ */ new Map();
+        this.protos = /* @__PURE__ */ new Set();
         this.requires = /* @__PURE__ */ new Set();
         this.fns = [];
       }
@@ -2068,6 +2069,7 @@ var require_emitter = __commonJS({
         this.scopes.push(/* @__PURE__ */ new Map());
         this.statements(chunk.body);
         this.scopes.pop();
+        this.lines.unshift(...this.protos);
         return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires] };
       }
       statements(list) {
@@ -2571,8 +2573,12 @@ var require_emitter = __commonJS({
             return anyFix && binding.returns === "num" ? this.toFix(r).code : r.code;
           }
           if (r.type !== want) {
-            this.error(e.arguments[i], `${name2} argument ${i + 1} must be ${want}, got ${r.type}`);
-            return null;
+            const widened = this.coerce(r, want);
+            if (!widened) {
+              this.error(e.arguments[i], `${name2} argument ${i + 1} must be ${want}, got ${r.type}`);
+              return null;
+            }
+            return widened.code;
           }
           return r.code;
         });
@@ -2580,6 +2586,7 @@ var require_emitter = __commonJS({
         const fmt = anyFix && binding.formatFix ? binding.formatFix : binding.format;
         const code = fmt ? fmt.replace(/\$(\d+)/g, (_, n) => args[n - 1]) : `${binding.c}(${args.join(", ")})`;
         const type = binding.returns === "num" ? anyFix ? "fix" : "int" : binding.returns;
+        if (binding.prototype) this.protos.add(binding.prototype);
         return { code, type, requires: binding.requires, name: name2 };
       }
     };
@@ -2648,13 +2655,68 @@ var require_bindings = __commonJS({
   }
 });
 
+// src/cdecl.js
+var require_cdecl = __commonJS({
+  "src/cdecl.js"(exports2, module2) {
+    var TYPES = { s16: "int", int: "int", bool: "bool", ff16: "fix" };
+    var CTYPES = { int: "s16", bool: "bool", fix: "ff16" };
+    var LINE = /^\s*--\s*@c\s+(.*?)\s*;?\s*$/;
+    var PROTO = /^(\w+)\s+([A-Za-z_]\w*)\s*\(([^)]*)\)$/;
+    function extractDecls(code) {
+      const bindings = {};
+      const errors = [];
+      code.split("\n").forEach((text, idx) => {
+        const m = LINE.exec(text);
+        if (!m) return;
+        const line = idx + 1;
+        const p = PROTO.exec(m[1]);
+        if (!p) return errors.push({ line, message: `bad C declaration '${m[1]}' (expected: --@c type name(type arg, ...))` });
+        const [, retName, name2, rawParams] = p;
+        const returns = retName === "void" ? "void" : TYPES[retName];
+        if (!returns) return errors.push({ line, message: `unsupported return type '${retName}' (void, s16, int, bool, ff16)` });
+        const params = [];
+        const list = rawParams.trim();
+        if (list && list !== "void") {
+          for (const part of list.split(",")) {
+            const tm = /^\s*(\w+)(?:\s+[A-Za-z_]\w*)?\s*$/.exec(part);
+            const t = tm && TYPES[tm[1]];
+            if (!t) return errors.push({ line, message: `unsupported parameter '${part.trim()}' (s16, int, bool, ff16)` });
+            params.push(t);
+          }
+        }
+        if (bindings[name2]) return errors.push({ line, message: `'${name2}' declared twice` });
+        const ctypes = params.map((t) => CTYPES[t]).join(", ") || "void";
+        const cret = returns === "void" ? "void" : CTYPES[returns];
+        bindings[name2] = { c: name2, params, returns, prototype: `extern ${cret} ${name2}(${ctypes});` };
+      });
+      return { bindings, errors };
+    }
+    module2.exports = { extractDecls };
+  }
+});
+
 // src/transpile.js
 var require_transpile = __commonJS({
   "src/transpile.js"(exports2, module2) {
     var { parse } = require_parser();
     var { emit } = require_emitter();
     var { bindings } = require_bindings();
+    var { extractDecls } = require_cdecl();
     function transpile2(code, opts = {}) {
+      const decls = extractDecls(code);
+      if (decls.errors.length) {
+        return { lines: [], diagnostics: decls.errors.map((e) => ({ severity: "error", ...e })) };
+      }
+      const base = opts.bindings || bindings;
+      for (const name2 of Object.keys(decls.bindings)) {
+        if (base[name2]) {
+          return {
+            lines: [],
+            diagnostics: [{ severity: "error", line: 0, message: `'${name2}' is already a built-in binding` }]
+          };
+        }
+      }
+      const merged = { ...base, ...decls.bindings };
       const parsed = parse(code);
       if (parsed.error) {
         return {
@@ -2662,7 +2724,7 @@ var require_transpile = __commonJS({
           diagnostics: [{ severity: "error", ...parsed.error }]
         };
       }
-      const result = emit(parsed.ast, opts.bindings || bindings, { globals: opts.globals });
+      const result = emit(parsed.ast, merged, { globals: opts.globals });
       if (result.diagnostics.some((d) => d.severity === "error")) {
         result.lines = [];
       }

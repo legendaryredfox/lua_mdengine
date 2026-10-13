@@ -159,3 +159,35 @@ for (const [name, lua] of Object.entries(programs)) {
     assert.strictEqual(actual.stdout, expected.stdout);
   });
 }
+
+// User C function bound through a --@c directive; the Lua side defines the
+// same function so both runs must agree.
+test("differential: user C function", { skip }, () => {
+  const lua = `--@c s16 limit(s16 v, s16 max)
+local a = limit(9, 5)
+log(a)
+log(limit(-3, 5))`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "luamd-"));
+  const luaFile = path.join(dir, "p.lua");
+  fs.writeFileSync(
+    luaFile,
+    `local function log(n) print(n) end\nfunction limit(v, max) if v > max then return max end return v end\n${lua}\n`
+  );
+  const expected = spawnSync("lua5.4", [luaFile], { encoding: "utf8" });
+  assert.strictEqual(expected.status, 0, expected.stderr);
+
+  const r = transpile(lua);
+  assert.deepStrictEqual(r.diagnostics, []);
+  const cFile = path.join(dir, "p.c");
+  fs.writeFileSync(
+    cFile,
+    `#include <stdio.h>\n#include <stdint.h>\n#include <stdbool.h>\ntypedef int16_t s16;\ntypedef int32_t s32;\n` +
+      `#define TBCE_LogParam(f, v) printf(f "\\n", (int)(v))\n` +
+      `s16 limit(s16 v, s16 max) { return v > max ? max : v; }\n` +
+      `int main(void) {\n${r.lines.join("\n")}\nreturn 0;\n}\n`
+  );
+  const exe = path.join(dir, "p");
+  const cc = spawnSync("gcc", ["-Wall", "-Werror", "-o", exe, cFile], { encoding: "utf8" });
+  assert.strictEqual(cc.status, 0, cc.stderr);
+  assert.strictEqual(spawnSync(exe, { encoding: "utf8" }).stdout, expected.stdout);
+});

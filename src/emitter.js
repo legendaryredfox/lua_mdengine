@@ -26,6 +26,7 @@ class Emitter {
     this.scopes = [];
     this.uid = 0;
     this.globalCache = new Map();
+    this.protos = new Set(); // extern prototypes of called user C functions
     this.requires = new Set(); // engine feature macros used by bound calls
     this.fns = []; // stack of functions being emitted
   }
@@ -86,6 +87,7 @@ class Emitter {
     this.scopes.push(new Map());
     this.statements(chunk.body);
     this.scopes.pop();
+    this.lines.unshift(...this.protos);
     return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires] };
   }
 
@@ -637,8 +639,12 @@ class Emitter {
         return anyFix && binding.returns === "num" ? this.toFix(r).code : r.code;
       }
       if (r.type !== want) {
-        this.error(e.arguments[i], `${name} argument ${i + 1} must be ${want}, got ${r.type}`);
-        return null;
+        const widened = this.coerce(r, want); // int widens to fixed point
+        if (!widened) {
+          this.error(e.arguments[i], `${name} argument ${i + 1} must be ${want}, got ${r.type}`);
+          return null;
+        }
+        return widened.code;
       }
       return r.code;
     });
@@ -648,6 +654,7 @@ class Emitter {
       ? fmt.replace(/\$(\d+)/g, (_, n) => args[n - 1])
       : `${binding.c}(${args.join(", ")})`;
     const type = binding.returns === "num" ? (anyFix ? "fix" : "int") : binding.returns;
+    if (binding.prototype) this.protos.add(binding.prototype);
     return { code, type, requires: binding.requires, name };
 
   }
