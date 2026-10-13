@@ -131,3 +131,22 @@ test("engine variable errors", () => {
   fails("var[1] = true", /engine variables hold integers/);
   fails("local t = 1\nlocal x = t[1]", /only supported as var\[N\]/);
 });
+
+test("multiple assignment goes through temporaries", () => {
+  const lines = ok("local a = 1\nlocal b = 2\na, b = b, a");
+  assert.deepStrictEqual(lines.slice(2), ["{", "  s16 t3 = b_2;", "  s16 t4 = a_1;", "  a_1 = t3;", "  b_2 = t4;", "}"]);
+  fails("local a = 1\na, a = 1", /one value per target/);
+  fails("local a = 1\nlocal b = true\na, b = b, a", /type mismatch/);
+});
+
+test("repeat until sees body locals", () => {
+  assert.deepStrictEqual(ok("local n = 0\nrepeat local k = n n = n + 1 until k > 2"), [
+    "s16 n_1 = 0;",
+    "do {",
+    "  s16 k_2 = n_1;",
+    "  n_1 = (s16)(n_1 + 1);",
+    "  if ((k_2 > 2)) break;",
+    "} while (1);",
+  ]);
+  fails("repeat local k = 1 until k", /condition must be boolean/);
+});

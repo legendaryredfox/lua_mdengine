@@ -13,6 +13,25 @@ const skip = !(have("lua5.4") && have("gcc")) && "needs lua5.4 and gcc";
 
 // Lua prelude: log(n) prints n. C side: TBCE_LogParam prints "%d\n".
 const programs = {
+  repeat_until: `
+    local n = 0
+    repeat
+      local sq = n * n
+      n = n + 1
+      if n == 4 then break end
+    until sq > 20
+    log(n)
+    repeat n = n + 3 until n > 10
+    log(n)`,
+  multi_assign: `
+    local a = 1
+    local b = 2
+    a, b = b, a
+    log(a)
+    log(b)
+    a, b = a + b, a - b
+    log(a)
+    log(b)`,
   loops: `
     local sum = 0
     for i = 1, 10 do sum = sum + i end

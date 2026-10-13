@@ -2083,6 +2083,8 @@ var require_emitter = __commonJS({
             return this.ifStatement(s);
           case "WhileStatement":
             return this.whileStatement(s);
+          case "RepeatStatement":
+            return this.repeatStatement(s);
           case "ForNumericStatement":
             return this.forNumeric(s);
           case "DoStatement":
@@ -2105,29 +2107,52 @@ var require_emitter = __commonJS({
           this.out(`${CTYPE[type]} ${cname} = ${code};`);
         });
       }
+      // Assignment target -> { code, type } or null (error reported).
+      target(t) {
+        if (t.type === "IndexExpression") {
+          const g = this.engineVar(t);
+          return g.type ? g : null;
+        }
+        if (t.type !== "Identifier") {
+          this.error(t, "can only assign to a local variable or var[N]");
+          return null;
+        }
+        const v = this.lookup(t.name);
+        if (!v) {
+          this.error(t, `unknown variable '${t.name}' (declare with local)`);
+          return null;
+        }
+        return { code: v.cname, type: v.type, name: t.name };
+      }
+      // Returns false (after reporting) when value cannot be stored in target.
+      storable(node, tgt, val) {
+        if (tgt.type === val.type) return true;
+        if (tgt.name) {
+          this.error(node, `type mismatch: '${tgt.name}' is ${tgt.type}, value is ${val.type}`);
+        } else {
+          this.error(node, "engine variables hold integers");
+        }
+        return false;
+      }
       assignment(s) {
-        if (s.variables.length !== 1 || s.init.length !== 1) {
-          return this.error(s, "multiple assignment is not supported");
+        if (s.variables.length !== s.init.length) {
+          return this.error(s, "assignment needs exactly one value per target");
         }
-        const target = s.variables[0];
-        if (target.type === "IndexExpression") {
-          const g = this.engineVar(target);
-          const { code: code2, type: type2 } = this.expr(s.init[0]);
-          if (!g.type || !type2) return;
-          if (type2 !== "int") return this.error(s, "engine variables hold integers");
-          return this.out(`${g.code} = ${code2};`);
-        }
-        if (target.type !== "Identifier") {
-          return this.error(s, "can only assign to a local variable or var[N]");
-        }
-        const v = this.lookup(target.name);
-        if (!v) return this.error(target, `unknown variable '${target.name}' (declare with local)`);
-        const { code, type } = this.expr(s.init[0]);
-        if (!type) return;
-        if (type !== v.type) {
-          return this.error(s, `type mismatch: '${target.name}' is ${v.type}, value is ${type}`);
-        }
-        this.out(`${v.cname} = ${code};`);
+        const targets = s.variables.map((t) => this.target(t));
+        const values = s.init.map((e) => this.expr(e));
+        if (targets.some((t) => !t) || values.some((v) => !v.type)) return;
+        if (!targets.every((t, i) => this.storable(s, t, values[i]))) return;
+        if (targets.length === 1) return this.out(`${targets[0].code} = ${values[0].code};`);
+        this.out("{");
+        this.depth++;
+        const temps = values.map((v, i) => {
+          const tmp = `t${++this.uid}`;
+          this.out(`${CTYPE[v.type]} ${tmp} = ${v.code};`);
+          return tmp;
+        });
+        targets.forEach((t, i) => this.out(`${t.code} = ${temps[i]};`));
+        this.depth--;
+        this.out("}");
       }
       callStatement(s) {
         const r = this.call(s.expression);
@@ -2175,6 +2200,19 @@ var require_emitter = __commonJS({
         this.scopes.pop();
         this.depth--;
         this.out("}");
+      }
+      // Lua: the until condition sees the body's locals, so it is emitted inside
+      // the body scope as a trailing break.
+      repeatStatement(s) {
+        this.out("do {");
+        this.depth++;
+        this.scopes.push(/* @__PURE__ */ new Map());
+        this.statements(s.body);
+        const c = this.cond(s.condition) || "0";
+        this.out(`if (${c}) break;`);
+        this.scopes.pop();
+        this.depth--;
+        this.out("} while (1);");
       }
       forNumeric(s) {
         const start = this.expr(s.start);
