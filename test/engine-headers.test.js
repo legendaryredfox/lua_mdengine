@@ -30,7 +30,7 @@ function setup(globals) {
 }
 
 function compileLua(dir, lua) {
-  const r = transpile(lua);
+  const r = transpile(lua, { globals: (n) => ({ v1: "TBCE_Variables[0]", v2: "TBCE_Variables[1]" }[n] || null) });
   assert.deepStrictEqual(r.diagnostics, []);
   const file = path.join(dir, "t.c");
   fs.writeFileSync(
@@ -66,51 +66,38 @@ test("bindings compile against real headers", { skip }, () => {
 });
 
 test("camera bindings fail loudly without TBCE_NEEDS_CAMERA", { skip }, () => {
-  const dir = setup("");
+  const dir = setup("#define TBCE_VARCOUNT 2");
   const r = compileLua(dir, "camera.reset()");
   assert.notStrictEqual(r.status, 0);
   assert.match(r.stderr, /camera\.reset\(\) needs TBCE_NEEDS_CAMERA/);
 });
 
-test("engine variables compile against real headers", { skip }, () => {
-  const dir = setup("");
-  const r = compileLua(dir, "var[2] = var[1] + 1\nif var[2] > 3 then var[0] = 0 end");
-  assert.strictEqual(r.status, 0, r.stderr);
-});
-
-test("engine variable index beyond TBCE_VARCOUNT fails the C build", { skip }, () => {
-  const dir = setup("#define TBCE_VARCOUNT 4");
-  const r = compileLua(dir, "var[9] = 1");
-  assert.notStrictEqual(r.status, 0);
-  assert.match(r.stderr, /var\[9\] is out of range/);
-});
-
 test("math bindings compile against real headers", { skip }, () => {
-  const dir = setup("");
-  const r = compileLua(dir, "local a = math.abs(-3)\nlocal b = math.min(a, 2)\nlocal c = math.max(a, b)\nvar[0] = math.clamp(c, 0, 9)");
+  const dir = setup("#define TBCE_VARCOUNT 2");
+  const r = compileLua(dir, "local a = math.abs(-3)\nlocal b = math.min(a, 2)\nlocal c = math.max(a, b)\nv1 = math.clamp(c, 0, 9)");
   assert.strictEqual(r.status, 0, r.stderr);
 });
 
 test("trig bindings compile against real headers", { skip }, () => {
-  const dir = setup("");
-  const r = compileLua(dir, "var[0] = math.sin100(90) + math.cos100(-30)\nvar[1] = math.atan2_deg(var[0], 3)");
+  const dir = setup("#define TBCE_VARCOUNT 2");
+  const r = compileLua(dir, "v1 = math.sin100(90) + math.cos100(-30)\nv2 = math.atan2_deg(v1, 3)");
   assert.strictEqual(r.status, 0, r.stderr);
 });
 
 test("local functions (nested C functions) compile against real headers", { skip }, () => {
-  const dir = setup("");
+  const dir = setup("#define TBCE_VARCOUNT 2");
   const r = compileLua(
     dir,
-    "local total = 0\nlocal function add(x) total = total + x end\nlocal function fact(n) if n <= 1 then return 1 end return n * fact(n - 1) end\nadd(fact(4))\nvar[0] = total"
+    "local total = 0\nlocal function add(x) total = total + x end\nlocal function fact(n) if n <= 1 then return 1 end return n * fact(n - 1) end\nadd(fact(4))\nv1 = total"
   );
   assert.strictEqual(r.status, 0, r.stderr);
 });
 
 test("fixed point compiles against real headers", { skip }, () => {
-  const dir = setup("");
+  const dir = setup("#define TBCE_VARCOUNT 2");
   const r = compileLua(
     dir,
-    "local f = 1.5\nlocal function half(x) return x / 2 end\nlocal g = f * 2.5 + math.abs(-1)\nvar[0] = math.floor(g) + math.ceil(half(3))"
+    "local f = 1.5\nlocal function half(x) return x / 2 end\nlocal g = f * 2.5 + math.abs(-1)\nv1 = math.floor(g) + math.ceil(half(3))"
   );
   assert.strictEqual(r.status, 0, r.stderr);
 });

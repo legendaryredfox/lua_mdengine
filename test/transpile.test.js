@@ -113,23 +113,29 @@ test("negative literal folding and range", () => {
   fails("local a = -32769", /16 bits/);
 });
 
-test("engine variables var[N]", () => {
-  assert.deepStrictEqual(ok("var[3] = var[1] + 2\nif var[3] > 5 then var[0] = 0 end"), [
-    '_Static_assert(0 < TBCE_VARCOUNT, "var[0] is out of range for this project");',
-    '_Static_assert(1 < TBCE_VARCOUNT, "var[1] is out of range for this project");',
-    '_Static_assert(3 < TBCE_VARCOUNT, "var[3] is out of range for this project");',
-    "TBCE_Variables[3] = (s16)(TBCE_Variables[1] + 2);",
-    "if ((TBCE_Variables[3] > 5)) {",
+const globals = (name) => ({ v1: "TBCE_Variables[4]", v2: "TBCE_Variables[0]" }[name] || null);
+
+test("engine variables by name", () => {
+  const r = transpile("v1 = v2 + 2\nif v1 > 5 then v2 = 0 end", { globals });
+  assert.deepStrictEqual(r.diagnostics, []);
+  assert.deepStrictEqual(r.lines, [
+    "TBCE_Variables[4] = (s16)(TBCE_Variables[0] + 2);",
+    "if ((TBCE_Variables[4] > 5)) {",
     "  TBCE_Variables[0] = 0;",
     "}",
   ]);
 });
 
 test("engine variable errors", () => {
-  fails("local i = 1\nvar[i] = 0", /non-negative integer literal/);
-  fails("var[-1] = 0", /non-negative integer literal/);
-  fails("var[1] = true", /engine variables hold integers/);
-  fails("local t = 1\nlocal x = t[1]", /only supported as var\[N\]/);
+  const bad = (lua, re) => {
+    const r = transpile(lua, { globals });
+    assert.deepStrictEqual(r.lines, []);
+    assert.ok(r.diagnostics.some((d) => re.test(d.message)), JSON.stringify(r.diagnostics));
+  };
+  bad("v1 = true", /engine variable 'v1' holds integers/);
+  bad("v3 = 1", /unknown variable 'v3'/);
+  bad("local t = 1\nlocal x = t[1]", /tables and indexing are not supported/);
+  bad("local v1 = true\nv1 = 1", /type mismatch/);
 });
 
 test("multiple assignment goes through temporaries", () => {
@@ -205,7 +211,12 @@ test("fixed point", () => {
     "ff16 q_2 = (s16)(((s32)a_1 << 8) / 2);",
   ]);
   fails("local f = 1.5\nlocal i = f // 2", /needs integers/);
-  fails("local f = 1.5\nvar[0] = f", /engine variables hold integers/);
+
   fails("local i = 1\ni = 1.5", /type mismatch/);
   fails("local f = 1.5\nif f then end", /condition must be boolean/);
+});
+
+test("transpile reports required engine modules", () => {
+  assert.deepStrictEqual(transpile("camera.reset()\ncamera.stop_shake()").requires, ["TBCE_NEEDS_CAMERA"]);
+  assert.deepStrictEqual(transpile("log(1)").requires, []);
 });

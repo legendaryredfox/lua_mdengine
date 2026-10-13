@@ -90,3 +90,22 @@ Files under `engine/src/plugins/` are compiled by `makefile.gen` (`src/**/*.c`).
 3. Build; inspect generated C and the compiler output.
 
 Candidate projects: `~/development/games/md_engine/{yay,nay,test_platformer}`, `~/Documents/Untitled`.
+
+## Verified helper facts (2026-10-13, from a probe event and real exports)
+
+| Helper | Behavior |
+|--------|----------|
+| `variableAccess(id)` | returns the C lvalue for an editor variable id, e.g. `TBCE_Variables[1]`; registers the variable so the build allocates an index |
+| `variableAccessExpr(id)` / `variableRefExpr(id)` | expression-tree forms (`{kind:"varRef", scope:"heap", index:{...}}`), not strings |
+| `registerCDefine(name)` / `hadCDefine(name)` | `registerCDefine("NEEDS_CAMERA")` writes `#define TBCE_NEEDS_CAMERA 1` into `TBCE_Globals.h` |
+| others seen via `Object.keys(helpers)` | `registerVariableUsage`, `registerNotification`, `registerSubScript`, `compileScriptValue`, `getSymbolFromId`, `warnings`, ... (the full list is long) |
+
+## Headless build (xvfb)
+
+```
+xvfb-run -a engine/md-engine --no-sandbox export:source <project.mdep> <outDir>   # editable C project
+xvfb-run -a engine/md-engine --no-sandbox build <outDir>                          # ROM in <outDir>/build/rom/*.bin
+node tools/e2e.js script.lua v1=7 --build                                           # whole loop with a Lua file
+```
+
+`engine/engine.json` `version` should equal the engine version (1.0.9) or the export warns that the plugin is for an older engine.

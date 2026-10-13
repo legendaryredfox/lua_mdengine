@@ -23,7 +23,7 @@ Unsupported syntax must produce a clear compile warning with line numbers, never
 ## Milestones
 
 1. **Walking skeleton** (done): `plugin/` with plugin.json, engine.json, `eventLua.js` stub that warns and emits comments.
-2. **See real output**: symlink into a test project, build, read the generated C. Record in `ENGINE-ANALYSIS.md`: how variables, `self`, and async scripts look in C; where plugin C files land.
+2. **See real output** (done, 2026-10-13): headless via `xvfb-run md-engine --no-sandbox export:source|build` (see `tools/e2e.js`). Plugin loads in the real app (sandbox ok), generated C lands inside `scene_N_start()`, a ROM builds. Variables resolved (see below). Still open: `self`, async scripts, where plugin `engine/src/plugins/*.c` land.
 3. **Parser** (done, sandbox check pending): luaparse 0.3.1 bundled by esbuild into `plugin/events/eventLua.js` (no `require`, no Node APIs in the bundle). Still unverified: loads inside the app's plugin loader.
 4. **Emitter** (done for v1 core): `src/{parser,emitter,bindings,transpile,eventLua}.js`; `npm run build` bundles to `plugin/events/eventLua.js`; `npm test` runs golden tests plus differential tests (same program under `lua5.4` and host `gcc`, outputs compared). Generated C also passes `m68k-elf-gcc -fsyntax-only`.
 5. **Bindings**: start with what stock events already emit (read their `compile()` call sites).
@@ -54,7 +54,8 @@ Unsupported syntax must produce a clear compile warning with line numbers, never
 - Bindings (`src/bindings.js`): `log(n)` (`TBCE_LogParam`) and non-blocking `camera.*` (`set_position`, `set_offset`, `set_deadzone`, `set_bounds`, `set_lerp`, `shake`, `stop_shake`, `stop_follow`, `reset`). Signatures taken from `appData/engine/modules/TBCE_Camera.h`. Add entries only after seeing the C side.
 - A binding may set `requires: "<MACRO>"`. The emitter then writes `#ifndef MACRO` / `#error` so a project without that engine module fails with a clear message, not an implicit declaration error. Camera needs `TBCE_NEEDS_CAMERA`.
 - `test/engine-headers.test.js` compiles transpiled calls against the real TBCE headers with the engine's `m68k-elf-gcc` (skipped without `engine-src/`; `TBCE_Globals.h` is stubbed because it is generated per project).
-- Engine variables: `var[N]` (N a non-negative integer literal) maps to `TBCE_Variables[N]` (`s16`, declared via `IMPORT_TBCE()`). Each used N adds `_Static_assert(N < TBCE_VARCOUNT)`; `TBCE_VARCOUNT` defaults to 256 in `TBCE.h`. Raw index only. Unverified: how the editor's named variables map to indexes (helper is bytecode, `variables.mderes` of the test project is empty). Build a project with variables to confirm.
+- Engine variables (verified in a real export): the build remaps variable ids to dense `TBCE_Variables[]` indexes in order of first use (ids `7`, `12`, `3` became 0, 1, 2) and sizes `TBCE_VARCOUNT` to the count, so raw indexes are meaningless. The Lua event therefore has eight variable pickers `v1`..`v8`; Lua uses them by name (ints, read/write). The event resolves a name with `helpers.variableAccess(id)` (returns the C lvalue, e.g. `TBCE_Variables[1]`, and registers the usage). Only names the script mentions are resolved. Replaced the earlier raw `var[N]` syntax.
+- Engine modules: bindings with `requires` make the event call `helpers.registerCDefine("NEEDS_CAMERA")`, which writes `#define TBCE_NEEDS_CAMERA 1` into `TBCE_Globals.h` (the helper adds the `TBCE_` prefix). Verified: a camera script builds into a ROM. The `#error` guard stays as a safety net.
 - `repeat ... until cond`: emitted as `do { body; if (cond) break; } while (1);` so the condition sees body locals. Multiple assignment needs equal counts and goes through temporaries (swap works). Both verified against `lua5.4`.
 - Math bindings (`TBCE_Math.h` macros, always available): `math.abs`, `math.min`, `math.max` (match `lua5.4`, differential-tested), `math.clamp` (extension). Trig from `TBCE_Math.c` (verified: degrees, wrapped mod 360; the `ANGLE_*` 0..255 constants in the header are a different unit): `math.sin100(deg)`, `math.cos100(deg)` (value * 100), `math.atan2_deg(y, x)` (0..359). Named differently from Lua's `sin`/`cos`/`atan` on purpose (radians, floats).
 - Functions: `local function f(a, b) ... end` only (no global functions, no function values, no varargs, no closures that escape). Emitted as GCC nested C functions, so they capture and assign enclosing locals and may recurse; called directly only (no trampolines). Parameters are ints. Return type is taken from the first `return` (int, bool, or none); all returns must agree and a value-returning function must end with `return`. Recursive call needs a `return` before it so the type is known. `return` outside a function is an error. Differential-tested against `lua5.4`.
@@ -62,7 +63,22 @@ Unsupported syntax must produce a clear compile warning with line numbers, never
 
 ## Next
 
-1. Milestone 2 still open: build a project with the plugin, read generated C. Needed to learn engine variable access (`TBCE_Variables[]`, index mapping by helpers) and where the inline statements land (callback body vs file scope).
+1. Milestone 2 follow-ups: how `self` / actor scripts look in C; async scripts (`wait`) as callbacks; run the ROM in the emulator and check `TBCE_LogParam` output.
 2. More bindings (actor needs a `TBCE_Actor*` story; scene change; timed camera calls need suspension). Open: how a project gets `TBCE_NEEDS_CAMERA` defined (probably set when a stock camera event is used; unverified).
-3. Map named editor variables to `var[N]` indexes (needs Milestone 2 output).
+3. (done) Named editor variables via `v1`..`v8`.
 4. Suspension (milestone 6).
+
+## Objective: C coding capabilities
+
+Added 2026-10-13 by the owner: give the engine real C coding capabilities, not only Lua. Starting facts:
+
+- Stock `EVENT_INLINE_C` already pastes a C snippet into the script callback (`eventInlineC.js`, only light delimiter checks, no access to named variables or typed bindings).
+- The sample plugin (`references/CustomCFunction`) shows the other route: C files under `plugin/engine/src/plugins/` plus an event that calls them.
+- `md-engine export:source` produces an editable C project and `md-engine build` compiles it, so a C workflow outside the editor exists.
+
+Candidate work (not started, scope to be confirmed with the owner):
+
+1. Inline C event with the same variable pickers (`v1`..`v8`) and binding names as the Lua event, plus module `requires` handling.
+2. Shared C library plugin: user `.c`/`.h` files that the plugin drops under `engine/src/plugins/`, and the Lua bindings table able to call them (typed declarations from a header).
+3. Better diagnostics for C snippets (compile-check against the real TBCE headers with the engine's `m68k-elf-gcc`, the way `test/engine-headers.test.js` does).
+4. Verify first how plugin `engine/src/plugins/*.c` files are merged into the build tree (Milestone 2 open item).

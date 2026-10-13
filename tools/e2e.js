@@ -1,0 +1,66 @@
+// End-to-end check against the real MD Engine, headless via xvfb.
+//   node tools/e2e.js <script.lua> [v1=7 v2=12 ...] [--build]
+// Copies a test project into a temp dir, links plugin/ as plugins/lua, puts the
+// Lua file in the first scene's start script, runs `md-engine export:source`
+// and prints the generated scene_start function. With --build it also runs
+// `md-engine build` (m68k-elf-gcc) and reports the ROM path.
+// Needs: engine/ (Steam copy), xvfb-run, a project at ~/development/games/md_engine/test_platformer.
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+
+const root = path.join(__dirname, "..");
+const args = process.argv.slice(2);
+const build = args.includes("--build");
+const luaFile = args.find((a) => a.endsWith(".lua"));
+if (!luaFile) {
+  console.error("usage: node tools/e2e.js <script.lua> [v1=7 ...] [--build]");
+  process.exit(2);
+}
+const vars = Object.fromEntries(args.filter((a) => /^v\d=/.test(a)).map((a) => a.split("=")));
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "luamd-e2e-"));
+const proj = path.join(tmp, "proj");
+fs.cpSync(path.join(os.homedir(), "development/games/md_engine/test_platformer"), proj, { recursive: true });
+fs.rmSync(path.join(proj, "plugins"), { recursive: true, force: true });
+fs.mkdirSync(path.join(proj, "plugins"));
+fs.symlinkSync(path.join(root, "plugin"), path.join(proj, "plugins/lua"));
+
+const scenePath = path.join(proj, "project/scenes/first_scene/scene.mderes");
+const scene = JSON.parse(fs.readFileSync(scenePath, "utf8"));
+scene.onStartScript = [
+  {
+    command: "PLUGIN_LUA_SCRIPT",
+    args: { code: fs.readFileSync(luaFile, "utf8"), ...vars },
+    id: "11111111-2222-3333-4444-555555555555",
+  },
+];
+fs.writeFileSync(scenePath, JSON.stringify(scene, null, 2));
+
+const engine = path.join(root, "engine/md-engine");
+const run = (cmd) =>
+  spawnSync("xvfb-run", ["-a", engine, "--no-sandbox", ...cmd], { encoding: "utf8", timeout: 590000 });
+
+const out = path.join(tmp, "out");
+const ex = run(["export:source", path.join(proj, "test_platformer.mdep"), out]);
+if (!/^OK /m.test(ex.stdout)) {
+  console.error(ex.stdout + ex.stderr);
+  process.exit(1);
+}
+const warnings = path.join(out, "warnings.txt");
+if (fs.existsSync(warnings)) console.log(fs.readFileSync(warnings, "utf8").split("\n").filter((l) => /lua|Lua|Plugin/.test(l)).join("\n"));
+const scenes = fs.readFileSync(path.join(out, "src/game/scenes/scene_1.c"), "utf8");
+console.log(scenes.match(/void scene_1_start\(\)[\s\S]*?\n}\n/)[0]);
+
+if (build) {
+  const b = run(["build", out]);
+  const text = b.stdout + b.stderr;
+  const rom = text.match(/^OK (.*\.bin)$/m);
+  if (!rom) {
+    console.error(text.split("\n").filter((l) => /error|Error/.test(l)).join("\n") || text);
+    process.exit(1);
+  }
+  console.log("ROM:", rom[1]);
+}
+console.log("work dir:", tmp);

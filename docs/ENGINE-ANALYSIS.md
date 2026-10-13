@@ -102,3 +102,12 @@ Not verified: where the build tree lives, how `plugins/*/engine/src/plugins/*.c`
 ## Why not embed a Lua VM
 
 The Mega Drive has 64 KB of main RAM (68000 at ~7.6 MHz). A Lua VM needs far more RAM for state, GC and strings, and would eat the budget of the game. A build-time transpiler to C has no runtime cost. Inferred, standard knowledge.
+
+## Findings from a headless build (2026-10-13, verified)
+
+- The CLI exists: `md-engine export:source|build|make:rom|run|rescomp|...` (see `--help`). Runs under `xvfb-run -a ... --no-sandbox`.
+- Plugin events load in the real app (the bundled `eventLua.js` works in its sandbox) and appear as the event id used in scene JSON (`"command": "PLUGIN_LUA_SCRIPT"`).
+- Event statements land inside the scene function (`void scene_1_start()` in `src/game/scenes/scene_1.c`), wrapped by the `cmnt` comment.
+- Variables: ids are remapped to dense `TBCE_Variables[]` indexes by first use; `TBCE_VARCOUNT` (in generated `TBCE_Globals.h`) equals the used count (minimum 2).
+- `registerCDefine` adds feature defines to `TBCE_Globals.h`.
+- Nested C functions, `ff16`, `_Static_assert` all compile in the real toolchain.

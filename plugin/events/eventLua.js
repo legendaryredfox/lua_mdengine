@@ -2010,14 +2010,16 @@ var require_emitter = __commonJS({
     var COMPARE = { "<": "<", "<=": "<=", ">": ">", ">=": ">=", "==": "==", "~=": "!=" };
     var BITWISE = { "&": "&", "|": "|", "~": "^", "<<": "<<", ">>": ">>" };
     var Emitter = class {
-      constructor(bindings) {
+      constructor(bindings, opts = {}) {
         this.bindings = bindings;
+        this.globals = opts.globals || (() => null);
         this.diagnostics = [];
         this.lines = [];
         this.depth = 0;
         this.scopes = [];
         this.uid = 0;
-        this.varIndexes = /* @__PURE__ */ new Set();
+        this.globalCache = /* @__PURE__ */ new Map();
+        this.requires = /* @__PURE__ */ new Set();
         this.fns = [];
       }
       // -- diagnostics --------------------------------------------------------
@@ -2066,11 +2068,7 @@ var require_emitter = __commonJS({
         this.scopes.push(/* @__PURE__ */ new Map());
         this.statements(chunk.body);
         this.scopes.pop();
-        const asserts = [...this.varIndexes].sort((a, b) => a - b).map(
-          (n) => `_Static_assert(${n} < TBCE_VARCOUNT, "var[${n}] is out of range for this project");`
-        );
-        this.lines.unshift(...asserts);
-        return { lines: this.lines, diagnostics: this.diagnostics };
+        return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires] };
       }
       statements(list) {
         for (const s of list) this.statement(s);
@@ -2118,15 +2116,11 @@ var require_emitter = __commonJS({
       }
       // Assignment target -> { code, type } or null (error reported).
       target(t) {
-        if (t.type === "IndexExpression") {
-          const g = this.engineVar(t);
-          return g.type ? g : null;
-        }
         if (t.type !== "Identifier") {
-          this.error(t, "can only assign to a local variable or var[N]");
+          this.error(t, "can only assign to a local or engine variable");
           return null;
         }
-        const v = this.lookup(t.name);
+        const v = this.lookup(t.name) || this.global(t.name);
         if (!v) {
           this.error(t, `unknown variable '${t.name}' (declare with local)`);
           return null;
@@ -2135,15 +2129,15 @@ var require_emitter = __commonJS({
           this.error(t, `'${t.name}' is a function, not a variable`);
           return null;
         }
-        return { code: v.cname, type: v.type, name: t.name };
+        return { code: v.cname, type: v.type, name: t.name, engine: v.engine };
       }
       // Returns false (after reporting) when value cannot be stored in target.
       storable(node, tgt, val) {
         if (tgt.type === val.type || this.coerce(val, tgt.type)) return true;
-        if (tgt.name) {
+        if (tgt.name && !tgt.engine) {
           this.error(node, `type mismatch: '${tgt.name}' is ${tgt.type}, value is ${val.type}`);
         } else {
-          this.error(node, "engine variables hold integers (use math.floor on fixed point)");
+          this.error(node, `engine variable '${tgt.engine}' holds integers (use math.floor on fixed point)`);
         }
         return false;
       }
@@ -2232,6 +2226,7 @@ var require_emitter = __commonJS({
         const r = this.call(s.expression);
         if (!r) return;
         if (r.requires) {
+          this.requires.add(r.requires);
           this.out(`#ifndef ${r.requires}`);
           this.out(`#error "${r.name}() needs ${r.requires}; enable that engine feature in the project"`);
           this.out("#endif");
@@ -2331,7 +2326,7 @@ var require_emitter = __commonJS({
           case "BooleanLiteral":
             return { code: e.value ? "1" : "0", type: "bool" };
           case "Identifier": {
-            const v = this.lookup(e.name);
+            const v = this.lookup(e.name) || this.global(e.name);
             if (!v) {
               this.error(e, `unknown variable '${e.name}'`);
               return { code: "0", type: null };
@@ -2343,7 +2338,8 @@ var require_emitter = __commonJS({
             return { code: v.cname, type: v.type };
           }
           case "IndexExpression":
-            return this.engineVar(e);
+            this.error(e, "tables and indexing are not supported");
+            return { code: "0", type: null };
           case "UnaryExpression":
             return this.unary(e);
           case "BinaryExpression":
@@ -2363,20 +2359,14 @@ var require_emitter = __commonJS({
             return { code: "0", type: null };
         }
       }
-      // var[N]: engine global variable N (TBCE_Variables[N], s16). N must be a
-      // non-negative integer literal so the range check happens at C compile time.
-      engineVar(e) {
-        if (e.base.type !== "Identifier" || e.base.name !== "var") {
-          this.error(e, "indexing is only supported as var[N] (engine variables)");
-          return bad();
+      // Named engine variable (an event variable field): resolved by the host
+      // through opts.globals, which returns the C lvalue. Always an int (s16).
+      global(name2) {
+        if (!this.globalCache.has(name2)) {
+          const code = this.globals(name2);
+          this.globalCache.set(name2, code ? { cname: code, type: "int", engine: name2 } : null);
         }
-        const n = e.index;
-        if (n.type !== "NumericLiteral" || !Number.isInteger(n.value) || n.value < 0) {
-          this.error(e, "var[N] needs a non-negative integer literal");
-          return bad();
-        }
-        this.varIndexes.add(n.value);
-        return { code: `TBCE_Variables[${n.value}]`, type: "int" };
+        return this.globalCache.get(name2);
       }
       unary(e) {
         if (e.operator === "-" && e.argument.type === "NumericLiteral") {
@@ -2602,8 +2592,8 @@ var require_emitter = __commonJS({
       }
       return `({ s16 _a = ${a}, _b = ${b}, _r = _a % _b; if (_r != 0 && ((_r < 0) != (_b < 0))) _r += _b; _r; })`;
     }
-    function emit(chunk, bindings) {
-      return new Emitter(bindings).run(chunk);
+    function emit(chunk, bindings, opts) {
+      return new Emitter(bindings, opts).run(chunk);
     }
     module2.exports = { emit };
   }
@@ -2672,7 +2662,7 @@ var require_transpile = __commonJS({
           diagnostics: [{ severity: "error", ...parsed.error }]
         };
       }
-      const result = emit(parsed.ast, opts.bindings || bindings);
+      const result = emit(parsed.ast, opts.bindings || bindings, { globals: opts.globals });
       if (result.diagnostics.some((d) => d.severity === "error")) {
         result.lines = [];
       }
@@ -2687,7 +2677,16 @@ var { transpile } = require_transpile();
 var id = "PLUGIN_LUA_SCRIPT";
 var groups = ["EVENT_GROUP_PLUGINS"];
 var name = "Lua Script";
+var VAR_SLOTS = ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8"];
 var fields = [
+  ...VAR_SLOTS.map((key) => ({
+    key,
+    label: `Lua variable ${key}`,
+    description: `Engine variable that Lua code reads and writes as '${key}'`,
+    type: "variable",
+    defaultValue: "LAST_VARIABLE",
+    width: "50%"
+  })),
   {
     key: "code",
     label: "Lua code",
@@ -2698,14 +2697,17 @@ var fields = [
   }
 ];
 var compile = (input, helpers) => {
-  const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings } = helpers;
+  const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine } = helpers;
   const code = String(input.code || "").trimEnd();
   if (!code) return;
-  const { lines, diagnostics } = transpile(code);
+  const { lines, diagnostics, requires } = transpile(code, {
+    globals: (name2) => VAR_SLOTS.includes(name2) && input[name2] ? variableAccess(input[name2]) : null
+  });
   for (const d of diagnostics) {
     warnings(`Lua Script line ${d.line}: ${d.message}`);
   }
   if (!lines.length) return;
+  for (const macro of requires || []) registerCDefine(macro.replace(/^TBCE_/, ""));
   cmnt("Lua Script");
   startLine();
   emitStmt(stmtRaw("{"));

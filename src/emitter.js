@@ -16,14 +16,17 @@ const COMPARE = { "<": "<", "<=": "<=", ">": ">", ">=": ">=", "==": "==", "~=": 
 const BITWISE = { "&": "&", "|": "|", "~": "^", "<<": "<<", ">>": ">>" };
 
 class Emitter {
-  constructor(bindings) {
+  constructor(bindings, opts = {}) {
     this.bindings = bindings;
+    // opts.globals(name) -> C lvalue string for a named engine variable, or null.
+    this.globals = opts.globals || (() => null);
     this.diagnostics = [];
     this.lines = [];
     this.depth = 0;
     this.scopes = [];
     this.uid = 0;
-    this.varIndexes = new Set();
+    this.globalCache = new Map();
+    this.requires = new Set(); // engine feature macros used by bound calls
     this.fns = []; // stack of functions being emitted
   }
 
@@ -83,12 +86,7 @@ class Emitter {
     this.scopes.push(new Map());
     this.statements(chunk.body);
     this.scopes.pop();
-    // Out-of-range index would corrupt RAM; TBCE_VARCOUNT is per project.
-    const asserts = [...this.varIndexes].sort((a, b) => a - b).map(
-      (n) => `_Static_assert(${n} < TBCE_VARCOUNT, "var[${n}] is out of range for this project");`
-    );
-    this.lines.unshift(...asserts);
-    return { lines: this.lines, diagnostics: this.diagnostics };
+    return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires] };
   }
 
   statements(list) {
@@ -142,15 +140,11 @@ class Emitter {
 
   // Assignment target -> { code, type } or null (error reported).
   target(t) {
-    if (t.type === "IndexExpression") {
-      const g = this.engineVar(t);
-      return g.type ? g : null;
-    }
     if (t.type !== "Identifier") {
-      this.error(t, "can only assign to a local variable or var[N]");
+      this.error(t, "can only assign to a local or engine variable");
       return null;
     }
-    const v = this.lookup(t.name);
+    const v = this.lookup(t.name) || this.global(t.name);
     if (!v) {
       this.error(t, `unknown variable '${t.name}' (declare with local)`);
       return null;
@@ -159,16 +153,16 @@ class Emitter {
       this.error(t, `'${t.name}' is a function, not a variable`);
       return null;
     }
-    return { code: v.cname, type: v.type, name: t.name };
+    return { code: v.cname, type: v.type, name: t.name, engine: v.engine };
   }
 
   // Returns false (after reporting) when value cannot be stored in target.
   storable(node, tgt, val) {
     if (tgt.type === val.type || this.coerce(val, tgt.type)) return true;
-    if (tgt.name) {
+    if (tgt.name && !tgt.engine) {
       this.error(node, `type mismatch: '${tgt.name}' is ${tgt.type}, value is ${val.type}`);
     } else {
-      this.error(node, "engine variables hold integers (use math.floor on fixed point)");
+      this.error(node, `engine variable '${tgt.engine}' holds integers (use math.floor on fixed point)`);
     }
     return false;
   }
@@ -267,6 +261,7 @@ class Emitter {
     // Engine module compiled out unless the project enables it: fail the C
     // build with a clear message instead of an implicit declaration error.
     if (r.requires) {
+      this.requires.add(r.requires);
       this.out(`#ifndef ${r.requires}`);
       this.out(`#error "${r.name}() needs ${r.requires}; enable that engine feature in the project"`);
       this.out("#endif");
@@ -378,7 +373,7 @@ class Emitter {
       case "BooleanLiteral":
         return { code: e.value ? "1" : "0", type: "bool" };
       case "Identifier": {
-        const v = this.lookup(e.name);
+        const v = this.lookup(e.name) || this.global(e.name);
         if (!v) {
           this.error(e, `unknown variable '${e.name}'`);
           return { code: "0", type: null };
@@ -390,7 +385,8 @@ class Emitter {
         return { code: v.cname, type: v.type };
       }
       case "IndexExpression":
-        return this.engineVar(e);
+        this.error(e, "tables and indexing are not supported");
+        return { code: "0", type: null };
       case "UnaryExpression":
         return this.unary(e);
       case "BinaryExpression":
@@ -411,20 +407,14 @@ class Emitter {
     }
   }
 
-  // var[N]: engine global variable N (TBCE_Variables[N], s16). N must be a
-  // non-negative integer literal so the range check happens at C compile time.
-  engineVar(e) {
-    if (e.base.type !== "Identifier" || e.base.name !== "var") {
-      this.error(e, "indexing is only supported as var[N] (engine variables)");
-      return bad();
+  // Named engine variable (an event variable field): resolved by the host
+  // through opts.globals, which returns the C lvalue. Always an int (s16).
+  global(name) {
+    if (!this.globalCache.has(name)) {
+      const code = this.globals(name);
+      this.globalCache.set(name, code ? { cname: code, type: "int", engine: name } : null);
     }
-    const n = e.index;
-    if (n.type !== "NumericLiteral" || !Number.isInteger(n.value) || n.value < 0) {
-      this.error(e, "var[N] needs a non-negative integer literal");
-      return bad();
-    }
-    this.varIndexes.add(n.value);
-    return { code: `TBCE_Variables[${n.value}]`, type: "int" };
+    return this.globalCache.get(name);
   }
 
   unary(e) {
@@ -675,8 +665,8 @@ function floorOp(op, a, b) {
   return `({ s16 _a = ${a}, _b = ${b}, _r = _a % _b; if (_r != 0 && ((_r < 0) != (_b < 0))) _r += _b; _r; })`;
 }
 
-function emit(chunk, bindings) {
-  return new Emitter(bindings).run(chunk);
+function emit(chunk, bindings, opts) {
+  return new Emitter(bindings, opts).run(chunk);
 }
 
 module.exports = { emit };
