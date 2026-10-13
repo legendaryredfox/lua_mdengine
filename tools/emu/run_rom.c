@@ -14,12 +14,29 @@
 
 #define RETRO_ENVIRONMENT_GET_CAN_DUPE 3
 #define RETRO_ENVIRONMENT_SET_PIXEL_FORMAT 10
+#define RETRO_ENVIRONMENT_GET_LOG_INTERFACE 27
 #define RETRO_MEMORY_SYSTEM_RAM 2
 
 struct retro_game_info { const char *path; const void *data; size_t size; const char *meta; };
 struct retro_system_info { const char *name, *version, *exts; int need_fullpath, block_extract; };
 
+/* Core log lines go to stderr prefixed with [core] when RUN_ROM_VERBOSE is
+ * set. Genesis Plus GX does not implement the KMod/KDebug port that SGDK's
+ * kprintf (and so log()) writes to, so log() output cannot be captured here. */
+#include <stdarg.h>
+static void log_cb(int level, const char *fmt, ...) {
+  (void)level;
+  if (!getenv("RUN_ROM_VERBOSE")) return;
+  va_list ap;
+  fputs("[core] ", stderr);
+  va_start(ap, fmt);
+  vfprintf(stderr, fmt, ap);
+  va_end(ap);
+}
+struct retro_log_callback { void (*log)(int, const char *, ...); };
+
 static int env_cb(unsigned cmd, void *data) {
+  if (cmd == RETRO_ENVIRONMENT_GET_LOG_INTERFACE) { ((struct retro_log_callback *)data)->log = log_cb; return 1; }
   if (cmd == RETRO_ENVIRONMENT_GET_CAN_DUPE) { *(int *)data = 1; return 1; }
   if (cmd == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT) return 1;
   return 0;

@@ -71,7 +71,7 @@ Unsupported syntax must produce a clear compile warning with line numbers, never
 
 ## Next
 
-1. (done) actor scripts, async callbacks and emulator runs. Open: `TBCE_LogParam` output is not captured by the libretro runner.
+1. (done) actor scripts, async callbacks and emulator runs. `log()` (`kprintf`) output cannot be captured: Genesis Plus GX has no KMod/KDebug port (checked `vdp_ctrl.c`); BlastEM supports it but is not scriptable headless here. Tests read variables from RAM instead.
 2. More bindings (actor needs a `TBCE_Actor*` story; scene change; timed camera calls need suspension). Open: how a project gets `TBCE_NEEDS_CAMERA` defined (probably set when a stock camera event is used; unverified).
 3. (done) Named editor variables via `v1`..`v8`.
 4. Suspension (milestone 6).
