@@ -13,6 +13,13 @@ const skip = !(have("lua5.4") && have("gcc")) && "needs lua5.4 and gcc";
 
 // Lua prelude: log(n) prints n. C side: TBCE_LogParam prints "%d\n".
 const programs = {
+  math: `
+    local a = -7
+    log(math.abs(a))
+    log(math.abs(3))
+    log(math.min(a, 4))
+    log(math.max(a, 4))
+    log(math.max(math.min(a * 2, 9), -3))`,
   repeat_until: `
     local n = 0
     repeat
@@ -96,6 +103,9 @@ for (const [name, lua] of Object.entries(programs)) {
     fs.writeFileSync(
       cFile,
       `#include <stdio.h>\n#include <stdint.h>\n#include <stdbool.h>\ntypedef int16_t s16;\ntypedef int32_t s32;\n` +
+        `#define TBCE_Abs(VAL) (((VAL) < 0)?-(VAL):(VAL))\n#define TBCE_Min(A,B) (((A)<(B))?(A):(B))\n` +
+        `#define TBCE_Max(A,B) (((A)>(B))?(A):(B))\n` +
+        `#define TBCE_Clamp(VAL, MIN, MAX) TBCE_Min( MAX, TBCE_Max(MIN, VAL) )\n` +
         `#define TBCE_LogParam(f, v) printf(f "\\n", (int)(v))\n` +
         `int main(void) {\n${r.lines.join("\n")}\nreturn 0;\n}\n`
     );

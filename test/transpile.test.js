@@ -150,3 +150,11 @@ test("repeat until sees body locals", () => {
   ]);
   fails("repeat local k = 1 until k", /condition must be boolean/);
 });
+
+test("math bindings", () => {
+  assert.deepStrictEqual(ok("local x = math.clamp(math.abs(-3), 0, 2)"), [
+    "s16 x_1 = (s16)TBCE_Clamp((s16)TBCE_Abs(-3), 0, 2);",
+  ]);
+  fails("local x = math.min(1)", /takes 2 argument/);
+  fails("local x = math.abs(true)", /must be int/);
+});

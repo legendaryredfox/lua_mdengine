@@ -84,3 +84,9 @@ test("engine variable index beyond TBCE_VARCOUNT fails the C build", { skip }, (
   assert.notStrictEqual(r.status, 0);
   assert.match(r.stderr, /var\[9\] is out of range/);
 });
+
+test("math bindings compile against real headers", { skip }, () => {
+  const dir = setup("");
+  const r = compileLua(dir, "local a = math.abs(-3)\nlocal b = math.min(a, 2)\nlocal c = math.max(a, b)\nvar[0] = math.clamp(c, 0, 9)");
+  assert.strictEqual(r.status, 0, r.stderr);
+});
