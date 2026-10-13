@@ -165,3 +165,30 @@ test("trig bindings", () => {
     "s16 a_2 = TBCE_Atan2(s_1, -1);",
   ]);
 });
+
+test("local functions", () => {
+  assert.deepStrictEqual(ok("local function inc(x) return x + 1 end\nlocal y = inc(2)"), [
+    "s16 inc_1(s16 x_2) {",
+    "  return (s16)(x_2 + 1);",
+    "}",
+    "s16 y_3 = inc_1(2);",
+  ]);
+  assert.deepStrictEqual(ok("local function f() log(1) end\nf()"), [
+    "void f_1(void) {",
+    "  TBCE_LogParam(\"%d\", 1);",
+    "}",
+    "f_1();",
+  ]);
+});
+
+test("function errors", () => {
+  fails("function f() end", /only 'local function/);
+  fails("return 1", /only supported inside a function/);
+  fails("local function f(x) if x > 0 then return 1 end end", /last statement must be a return/);
+  fails("local function f(x) if x > 0 then return 1 end return true end", /returns int elsewhere/);
+  fails("local function f(x) return f(x) end", /recursive call/);
+  fails("local function f() end\nlocal y = f()", /returns no value/);
+  fails("local function f(x) end\nf(true)", /must be int/);
+  fails("local function f(x) end\nf(1, 2)", /takes 1 argument/);
+  fails("local function f() end\nlocal y = f", /functions are not values/);
+});

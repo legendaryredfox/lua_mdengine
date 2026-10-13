@@ -13,6 +13,33 @@ const skip = !(have("lua5.4") && have("gcc")) && "needs lua5.4 and gcc";
 
 // Lua prelude: log(n) prints n. C side: TBCE_LogParam prints "%d\n".
 const programs = {
+  functions: `
+    local function fact(n)
+      if n <= 1 then return 1 end
+      return n * fact(n - 1)
+    end
+    log(fact(5))
+    local total = 0
+    local function add(x)
+      total = total + x
+    end
+    add(3)
+    add(4)
+    log(total)
+    local function even(n)
+      return n % 2 == 0
+    end
+    if even(total) then log(1) else log(0) end
+    if even(total + 1) then log(1) else log(0) end
+    local function sum_to(n)
+      local s = 0
+      for i = 1, n do
+        if i > 100 then return s end
+        s = s + i
+      end
+      return s
+    end
+    log(sum_to(10))`,
   math: `
     local a = -7
     log(math.abs(a))
@@ -110,7 +137,7 @@ for (const [name, lua] of Object.entries(programs)) {
         `int main(void) {\n${r.lines.join("\n")}\nreturn 0;\n}\n`
     );
     const exe = path.join(dir, "p");
-    const cc = spawnSync("gcc", ["-Wall", "-Werror", "-Wno-unused-variable", "-o", exe, cFile], { encoding: "utf8" });
+    const cc = spawnSync("gcc", ["-Wall", "-Werror", "-Wno-unused-variable", "-Wno-unused-function", "-o", exe, cFile], { encoding: "utf8" });
     assert.strictEqual(cc.status, 0, cc.stderr + "\n" + fs.readFileSync(cFile, "utf8"));
     const actual = spawnSync(exe, { encoding: "utf8" });
     assert.strictEqual(actual.stdout, expected.stdout);

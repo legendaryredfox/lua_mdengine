@@ -96,3 +96,12 @@ test("trig bindings compile against real headers", { skip }, () => {
   const r = compileLua(dir, "var[0] = math.sin100(90) + math.cos100(-30)\nvar[1] = math.atan2_deg(var[0], 3)");
   assert.strictEqual(r.status, 0, r.stderr);
 });
+
+test("local functions (nested C functions) compile against real headers", { skip }, () => {
+  const dir = setup("");
+  const r = compileLua(
+    dir,
+    "local total = 0\nlocal function add(x) total = total + x end\nlocal function fact(n) if n <= 1 then return 1 end return n * fact(n - 1) end\nadd(fact(4))\nvar[0] = total"
+  );
+  assert.strictEqual(r.status, 0, r.stderr);
+});

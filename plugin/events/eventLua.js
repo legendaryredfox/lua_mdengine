@@ -2014,6 +2014,7 @@ var require_emitter = __commonJS({
         this.scopes = [];
         this.uid = 0;
         this.varIndexes = /* @__PURE__ */ new Set();
+        this.fns = [];
       }
       // -- diagnostics --------------------------------------------------------
       error(node, message) {
@@ -2083,6 +2084,10 @@ var require_emitter = __commonJS({
             return this.ifStatement(s);
           case "WhileStatement":
             return this.whileStatement(s);
+          case "FunctionDeclaration":
+            return this.functionDeclaration(s);
+          case "ReturnStatement":
+            return this.returnStatement(s);
           case "RepeatStatement":
             return this.repeatStatement(s);
           case "ForNumericStatement":
@@ -2122,6 +2127,10 @@ var require_emitter = __commonJS({
           this.error(t, `unknown variable '${t.name}' (declare with local)`);
           return null;
         }
+        if (v.fn) {
+          this.error(t, `'${t.name}' is a function, not a variable`);
+          return null;
+        }
         return { code: v.cname, type: v.type, name: t.name };
       }
       // Returns false (after reporting) when value cannot be stored in target.
@@ -2153,6 +2162,62 @@ var require_emitter = __commonJS({
         targets.forEach((t, i) => this.out(`${t.code} = ${temps[i]};`));
         this.depth--;
         this.out("}");
+      }
+      // local function f(a, b) ... end -> GCC nested function (direct calls only,
+      // so no trampolines). Parameters are ints. Return type comes from the first
+      // `return`; a function that returns a value must end with `return`.
+      functionDeclaration(s) {
+        if (!s.isLocal || !s.identifier || s.identifier.type !== "Identifier") {
+          return this.error(s, "only 'local function name(...)' is supported");
+        }
+        if (s.parameters.some((p) => p.type !== "Identifier")) {
+          return this.error(s, "varargs are not supported");
+        }
+        const name2 = s.identifier.name;
+        const fn = { name: name2, ret: void 0, done: false };
+        const entry = this.scopes[this.scopes.length - 1];
+        fn.cname = `${name2}_${++this.uid}`;
+        entry.set(name2, { cname: fn.cname, fn });
+        const outer = { lines: this.lines, depth: this.depth };
+        this.lines = [];
+        this.depth = outer.depth + 1;
+        this.scopes.push(/* @__PURE__ */ new Map());
+        this.fns.push(fn);
+        fn.params = s.parameters.map((p) => this.declare(p, p.name, "int"));
+        this.statements(s.body);
+        const last = s.body[s.body.length - 1];
+        if (fn.ret && fn.ret !== "void" && (!last || last.type !== "ReturnStatement")) {
+          this.error(s, `function '${name2}' returns a value, so its last statement must be a return`);
+        }
+        this.fns.pop();
+        this.scopes.pop();
+        fn.done = true;
+        const body = this.lines;
+        this.lines = outer.lines;
+        this.depth = outer.depth;
+        const ret = fn.ret === "int" ? "s16" : fn.ret === "bool" ? "bool" : "void";
+        const params = fn.params.length ? fn.params.map((c) => `s16 ${c}`).join(", ") : "void";
+        this.out(`${ret} ${fn.cname}(${params}) {`);
+        this.lines.push(...body);
+        this.out("}");
+      }
+      returnStatement(s) {
+        const fn = this.fns[this.fns.length - 1];
+        if (!fn) return this.error(s, "return is only supported inside a function");
+        if (s.arguments.length > 1) return this.error(s, "return takes at most one value");
+        let type = "void";
+        let code = "";
+        if (s.arguments.length === 1) {
+          const r = this.expr(s.arguments[0]);
+          if (!r.type) return;
+          type = r.type;
+          code = ` ${r.code}`;
+        }
+        if (fn.ret === void 0) fn.ret = type;
+        else if (fn.ret !== type) {
+          return this.error(s, `function '${fn.name}' returns ${fn.ret} elsewhere, ${type} here`);
+        }
+        this.out(`return${code};`);
       }
       callStatement(s) {
         const r = this.call(s.expression);
@@ -2265,6 +2330,10 @@ var require_emitter = __commonJS({
               this.error(e, `unknown variable '${e.name}'`);
               return { code: "0", type: null };
             }
+            if (v.fn) {
+              this.error(e, `'${e.name}' is a function; functions are not values (call it)`);
+              return { code: "0", type: null };
+            }
             return { code: v.cname, type: v.type };
           }
           case "IndexExpression":
@@ -2374,6 +2443,26 @@ var require_emitter = __commonJS({
         return false;
       }
       // -- calls --------------------------------------------------------------
+      callLocal(e, fn) {
+        if (!fn.done && fn.ret === void 0) {
+          this.error(e, `recursive call to '${fn.name}' before its return type is known (put a return first)`);
+          return null;
+        }
+        if (e.arguments.length !== fn.params.length) {
+          this.error(e, `${fn.name} takes ${fn.params.length} argument(s), got ${e.arguments.length}`);
+          return null;
+        }
+        const args = e.arguments.map((a, i) => {
+          const r = this.expr(a);
+          if (r.type && r.type !== "int") {
+            this.error(a, `${fn.name} argument ${i + 1} must be int, got ${r.type}`);
+            return null;
+          }
+          return r.type ? r.code : null;
+        });
+        if (args.some((a) => a === null)) return null;
+        return { code: `${fn.cname}(${args.join(", ")})`, type: fn.ret || "void", name: fn.name };
+      }
       qualifiedName(base) {
         if (base.type === "Identifier") return base.name;
         if (base.type === "MemberExpression" && base.indexer === ".") {
@@ -2388,6 +2477,8 @@ var require_emitter = __commonJS({
           return null;
         }
         const name2 = this.qualifiedName(e.base);
+        const local = e.base.type === "Identifier" ? this.lookup(name2) : null;
+        if (local && local.fn) return this.callLocal(e, local.fn);
         const binding = name2 && this.bindings[name2];
         if (!binding) {
           this.error(e, `unknown function '${name2 || "?"}' (no binding)`);

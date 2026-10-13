@@ -50,13 +50,14 @@ Unsupported syntax must produce a clear compile warning with line numbers, never
 - `+ - *` and bit ops wrap at 16 bits (Lua wraps at 64). Known difference, documented.
 - `for` uses an `s32` counter and a fresh `s16` copy of the loop variable per iteration (Lua semantics, no wrap at 32767).
 - Any error diagnostic means no C is emitted at all, only warnings.
-- Not yet: floats/fixed point, strings, tables, functions, `goto`, `return`, async calls.
+- Not yet: floats/fixed point, strings, tables, functions, `goto`, async calls.
 - Bindings (`src/bindings.js`): `log(n)` (`TBCE_LogParam`) and non-blocking `camera.*` (`set_position`, `set_offset`, `set_deadzone`, `set_bounds`, `set_lerp`, `shake`, `stop_shake`, `stop_follow`, `reset`). Signatures taken from `appData/engine/modules/TBCE_Camera.h`. Add entries only after seeing the C side.
 - A binding may set `requires: "<MACRO>"`. The emitter then writes `#ifndef MACRO` / `#error` so a project without that engine module fails with a clear message, not an implicit declaration error. Camera needs `TBCE_NEEDS_CAMERA`.
 - `test/engine-headers.test.js` compiles transpiled calls against the real TBCE headers with the engine's `m68k-elf-gcc` (skipped without `engine-src/`; `TBCE_Globals.h` is stubbed because it is generated per project).
 - Engine variables: `var[N]` (N a non-negative integer literal) maps to `TBCE_Variables[N]` (`s16`, declared via `IMPORT_TBCE()`). Each used N adds `_Static_assert(N < TBCE_VARCOUNT)`; `TBCE_VARCOUNT` defaults to 256 in `TBCE.h`. Raw index only. Unverified: how the editor's named variables map to indexes (helper is bytecode, `variables.mderes` of the test project is empty). Build a project with variables to confirm.
 - `repeat ... until cond`: emitted as `do { body; if (cond) break; } while (1);` so the condition sees body locals. Multiple assignment needs equal counts and goes through temporaries (swap works). Both verified against `lua5.4`.
 - Math bindings (`TBCE_Math.h` macros, always available): `math.abs`, `math.min`, `math.max` (match `lua5.4`, differential-tested), `math.clamp` (extension). Trig from `TBCE_Math.c` (verified: degrees, wrapped mod 360; the `ANGLE_*` 0..255 constants in the header are a different unit): `math.sin100(deg)`, `math.cos100(deg)` (value * 100), `math.atan2_deg(y, x)` (0..359). Named differently from Lua's `sin`/`cos`/`atan` on purpose (radians, floats).
+- Functions: `local function f(a, b) ... end` only (no global functions, no function values, no varargs, no closures that escape). Emitted as GCC nested C functions, so they capture and assign enclosing locals and may recurse; called directly only (no trampolines). Parameters are ints. Return type is taken from the first `return` (int, bool, or none); all returns must agree and a value-returning function must end with `return`. Recursive call needs a `return` before it so the type is known. `return` outside a function is an error. Differential-tested against `lua5.4`.
 
 ## Next
 
