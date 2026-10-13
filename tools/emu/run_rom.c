@@ -1,7 +1,8 @@
 /* Headless Mega Drive runner for tests: loads a ROM in a libretro Genesis Plus
  * GX core, runs N frames, prints values read from 68k work RAM.
  *   run_rom <core.so> <rom.bin> <frames> <addr>:<s16|u8> ...
- * RUN_ROM_HOLD=<mask> holds libretro joypad ids on port 0 (bit 7 = RIGHT).
+ * RUN_ROM_HOLD=<mask> holds libretro joypad ids on port 0 (bit 7 = RIGHT),
+ * starting at frame RUN_ROM_HOLD_FROM (default 0).
  * addr is a 68k address (0xFF0000..0xFFFFFF), as listed in symbol.txt (the low
  * 24 bits). Output: one decimal value per line. Not shipped with the plugin.
  * The core is built separately (Genesis Plus GX is non commercial licensed, so
@@ -47,9 +48,10 @@ static void audio_cb(int16_t l, int16_t r) { (void)l; (void)r; }
 static void poll_cb(void) {}
 /* RUN_ROM_HOLD: bitmask of libretro joypad ids held on port 0 (RIGHT = 7). */
 static unsigned hold_mask;
+static int hold_from, current_frame;
 static int16_t input_cb(unsigned port, unsigned device, unsigned index, unsigned id) {
   (void)index;
-  return (port == 0 && device == 1 && id < 16 && ((hold_mask >> id) & 1)) ? 1 : 0;
+  return (port == 0 && device == 1 && id < 16 && current_frame >= hold_from && ((hold_mask >> id) & 1)) ? 1 : 0;
 }
 
 #define SYM(name) do { *(void **)&name = dlsym(h, #name); if (!name) { fprintf(stderr, "missing %s\n", #name); return 2; } } while (0)
@@ -75,6 +77,7 @@ int main(int argc, char **argv) {
   if (fread(rom, 1, n, f) != (size_t)n) { fprintf(stderr, "short read\n"); return 2; }
   fclose(f);
 
+  if (getenv("RUN_ROM_HOLD_FROM")) hold_from = atoi(getenv("RUN_ROM_HOLD_FROM"));
   if (getenv("RUN_ROM_HOLD")) hold_mask = (unsigned)strtoul(getenv("RUN_ROM_HOLD"), NULL, 0);
   retro_set_environment(env_cb); retro_set_video_refresh(video_cb); retro_set_audio_sample(audio_cb);
   retro_set_audio_sample_batch(audio_batch_cb); retro_set_input_poll(poll_cb); retro_set_input_state(input_cb);
@@ -83,7 +86,7 @@ int main(int argc, char **argv) {
   if (!retro_load_game(&gi)) { fprintf(stderr, "retro_load_game failed\n"); return 1; }
 
   int frames = atoi(argv[3]);
-  for (int i = 0; i < frames; i++) retro_run();
+  for (int i = 0; i < frames; i++) { current_frame = i; retro_run(); }
 
   uint8_t *ram = retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
   size_t size = retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM);

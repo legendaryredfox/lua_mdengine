@@ -28,7 +28,17 @@ function transpile(code, opts = {}) {
       diagnostics: [{ severity: "error", ...parsed.error }],
     };
   }
-  const result = emit(parsed.ast, merged, { globals: opts.globals, actors: opts.actors, scenes: opts.scenes, constants, prefix: opts.prefix });
+  const result = emit(parsed.ast, merged, {
+    globals: opts.globals,
+    actors: opts.actors,
+    scenes: opts.scenes,
+    constants,
+    prefix: opts.prefix,
+    source: code,
+    // Handler bodies (on_input(...)) are separate scripts: check them with the
+    // same rules now so errors show up with the outer script's line numbers.
+    validateBody: (body) => transpile(body, { ...opts, prefix: undefined }).diagnostics,
+  });
   if (result.diagnostics.some((d) => d.severity === "error")) {
     result.lines = [];
   }

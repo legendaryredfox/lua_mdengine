@@ -40,6 +40,11 @@ numbers, never wrong C.
 - Not supported: strings, tables, closures that escape, metatables, coroutines, `goto`, varargs, `^`, floats beyond fixed point.
 - `//` and `%` use Lua floor semantics. `+ - *` and bit operations wrap at 16 bits.
 
+Handlers run as their own scripts: `on_input(1, BTN_A, function() ... end)` and
+`on_timer(1, 120, function() ... end)`. The function body cannot see locals of
+the surrounding script, only engine variables, actors and constants. Register
+handlers once (in a start script, or behind a flag), not every frame.
+
 Calls into the engine are listed in [docs/LUA-API.md](docs/LUA-API.md)
 (`actor.*`, `camera.*`, `scene.*`, `math.*`, `log`). Your own C functions:
 

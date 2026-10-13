@@ -32,7 +32,7 @@ function harness() {
 
 // Builds a ROM for `lua` (variables v1, v2 -> editor variables 7 and 12),
 // returns a function that runs it N frames and reads the two variables.
-function build(lua, { actor = false, hold = 0 } = {}) {
+function build(lua, { actor = false, hold = 0, holdFrom = 0 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "luamd-emu-"));
   const file = path.join(dir, "t.lua");
   // The build numbers variables by first use: reference v1 then v2 up front so
@@ -51,7 +51,7 @@ function build(lua, { actor = false, hold = 0 } = {}) {
     const out = spawnSync(
       harness(),
       [core, rom[1], String(frames), (base + 4).toString(16), (base + 6).toString(16)],
-      { encoding: "utf8", env: { ...process.env, RUN_ROM_HOLD: String(hold) } }
+      { encoding: "utf8", env: { ...process.env, RUN_ROM_HOLD: String(hold), RUN_ROM_HOLD_FROM: String(holdFrom) } }
     );
     assert.strictEqual(out.status, 0, out.stderr);
     const vals = out.stdout.trim().split("\n").map(Number);
@@ -191,4 +191,24 @@ end`,
   );
   assert.deepStrictEqual(run(SETTLED), [1, 0]); // still shaking (600 frames)
   assert.deepStrictEqual(run(3000), [3, 1]); // shake over, scroll done
+});
+
+test("emulator: on_input and on_timer handlers run as their own scripts", { skip, timeout: 700000 }, () => {
+  const lua = `if v2 == 0 then
+  v2 = 1
+  on_timer(1, 120, function()
+    v1 = v1 + 1
+  end)
+  on_input(1, BTN_RIGHT, function()
+    v2 = v2 + 100
+    wait(10)
+  end)
+end`;
+  const idle = build(lua, { actor: true });
+  const [timerCount, flag] = idle(1200);
+  assert.ok(timerCount >= 1, `timer handler never ran (v1=${timerCount})`);
+  assert.strictEqual(flag, 1); // no button held: input handler never ran
+  const held = build(lua, { actor: true, hold: 1 << 7, holdFrom: 300 });
+  const [, afterInput] = held(SETTLED + 100);
+  assert.ok(afterInput >= 101, `input handler did not run (v2=${afterInput})`);
 });

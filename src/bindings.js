@@ -207,6 +207,45 @@ Object.assign(bindings, {
       return { fn: "cameraShake", frames, magnitude, x: flags[0], y: flags[1] };
     },
   },
+  // Handlers: separate sub-scripts built from an anonymous function. Locals of
+  // the outer script are not visible inside (the body is its own script).
+  "on_input": {
+    params: ["int", "int", "function"],
+    returns: "void",
+    intrinsic(em, e, name) {
+      if (e.arguments.length !== 3) return em.error(e, `${name}(player, button, function() ... end)`), null;
+      const player = em.literalArg(e.arguments[0], `${name} player`);
+      if (player !== null && player !== 1 && player !== 2) em.error(e.arguments[0], `${name} player must be 1 or 2`);
+      const buttons = [];
+      const walk = (n) => {
+        if (n.type === "BinaryExpression" && n.operator === "|") return walk(n.left) && walk(n.right);
+        if (n.type === "Identifier" && /^BTN_[A-Z]+$/.test(n.name) && em.constants[n.name]) {
+          buttons.push(n.name.slice(4).toLowerCase());
+          return true;
+        }
+        em.error(n, `${name} button must be BTN_* constants joined with |`);
+        return false;
+      };
+      const ok = walk(e.arguments[1]);
+      const code = em.handlerBody(e.arguments[2], name);
+      if (player === null || (player !== 1 && player !== 2) || !ok || code === null) return null;
+      return { fn: "onInput", player, buttons, code };
+    },
+  },
+  "on_timer": {
+    params: ["int", "int", "function"],
+    returns: "void",
+    intrinsic(em, e, name) {
+      if (e.arguments.length !== 3) return em.error(e, `${name}(timer, frames, function() ... end)`), null;
+      const timer = em.literalArg(e.arguments[0], `${name} timer`);
+      const frames = em.literalArg(e.arguments[1], `${name} frames`);
+      if (timer !== null && (timer < 1 || timer > 8)) em.error(e.arguments[0], `${name} timer must be 1..8`);
+      if (frames !== null && (frames < 1 || frames > 3600)) em.error(e.arguments[1], `${name} frames must be 1..3600`);
+      const code = em.handlerBody(e.arguments[2], name);
+      if (timer === null || frames === null || timer < 1 || timer > 8 || frames < 1 || frames > 3600 || code === null) return null;
+      return { fn: "onTimer", timer, frames, code };
+    },
+  },
   "scene.restart": {
     params: [],
     returns: "void",

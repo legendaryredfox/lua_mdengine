@@ -450,3 +450,31 @@ test("timed camera calls are blocking call markers", () => {
   bad("camera.shake_for(5, 5, 1, true)", /true or false/);
   bad("local function f() camera.scroll_to(1, 1, 1) end", /cannot be used inside a function/);
 });
+
+test("handlers become call markers with their own body", () => {
+  const r = transpile("local k = 1\non_input(1, BTN_A | BTN_B, function()\n  log(1)\n  wait(5)\nend)\non_timer(2, 60, function() log(2) end)");
+  assert.deepStrictEqual(r.diagnostics, []);
+  assert.deepStrictEqual(r.lines.slice(1), [
+    '//@call {"fn":"onInput","player":1,"buttons":["a","b"],"code":"log(1)\\n  wait(5)"}',
+    '//@call {"fn":"onTimer","timer":2,"frames":60,"code":"log(2)"}',
+  ]);
+  assert.strictEqual(r.waits, 0); // the handler's wait belongs to its own script
+});
+
+test("handler errors", () => {
+  const bad = (lua, re) => {
+    const x = transpile(lua);
+    assert.deepStrictEqual(x.lines, []);
+    assert.ok(x.diagnostics.some((d) => re.test(d.message)), JSON.stringify(x.diagnostics));
+    return x;
+  };
+  bad("on_input(1, BTN_A)", /on_input\(player/);
+  bad("on_input(3, BTN_A, function() end)", /player must be 1 or 2/);
+  bad("on_input(1, 5, function() end)", /BTN_\* constants/);
+  bad("on_input(1, BTN_A, 5)", /function\(\) \.\.\. end/);
+  bad("on_input(1, BTN_A, function(x) end)", /cannot have parameters/);
+  bad("on_timer(9, 10, function() end)", /timer must be 1\.\.8/);
+  // body errors point at the outer script's line and cannot see outer locals
+  const x = bad("local k = 1\non_timer(1, 10, function()\n  log(k)\nend)", /in on_timer handler: unknown variable 'k'/);
+  assert.strictEqual(x.diagnostics.find((d) => /unknown variable/.test(d.message)).line, 3);
+});

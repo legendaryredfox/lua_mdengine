@@ -20,7 +20,7 @@ function createLuaEvent({ id, name, canWait }) {
   ];
 
   const compile = (input, helpers) => {
-    const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression, sceneSwitchUsingScriptValues, sceneRestart, actorMoveToScriptValues, cameraScrollToScriptValues, cameraShakeScriptValue } = helpers;
+    const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression, sceneSwitchUsingScriptValues, sceneRestart, actorMoveToScriptValues, cameraScrollToScriptValues, cameraShakeScriptValue, inputScriptSet, timerScriptSet } = helpers;
 
     const code = String(input.code || "").trimEnd();
     if (!code) return;
@@ -47,6 +47,8 @@ function createLuaEvent({ id, name, canWait }) {
     const num = (value) => ({ type: "number", value });
     const engineCall = (m) => {
       if (m.fn === "sceneRestart") return sceneRestart();
+      if (m.fn === "onInput") return inputScriptSet(m.buttons, handlerScript(m.code), m.player);
+      if (m.fn === "onTimer") return timerScriptSet(m.frames, handlerScript(m.code), String(m.timer), "frames");
       if (m.fn === "cameraScrollTo") return cameraScrollToScriptValues(num(m.x), num(m.y), m.speed, "pixels");
       if (m.fn === "cameraShake") return cameraShakeScriptValue(m.x, m.y, m.frames, num(m.magnitude), "frames");
       if (m.fn === "actorMoveTo") {
@@ -58,6 +60,17 @@ function createLuaEvent({ id, name, canWait }) {
         sceneSwitchUsingScriptValues(input.sceneId, num(at ? m.x : -1), num(at ? m.y : -1), at ? m.dir : "-1", false, false, "pixels");
       }
     };
+
+    // A handler body becomes a sub-script made of one async Lua event that
+    // carries the same pickers, so the engine compiles it through this file again.
+    let handlers = 0;
+    const handlerScript = (code) => [
+      {
+        command: "PLUGIN_LUA_SCRIPT_ASYNC",
+        args: { ...input, code },
+        id: `00000000-0000-4000-8000-${String(++handlers).padStart(12, "0")}`,
+      },
+    ];
 
     cmnt("Lua Script");
     startLine();

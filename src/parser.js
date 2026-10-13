@@ -7,6 +7,7 @@ function parse(code) {
     const ast = luaparse.parse(code, {
       luaVersion: "5.3",
       locations: true,
+      ranges: true,
       comments: false,
     });
     return { ast };

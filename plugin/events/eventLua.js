@@ -1980,6 +1980,7 @@ var require_parser = __commonJS({
         const ast = luaparse.parse(code, {
           luaVersion: "5.3",
           locations: true,
+          ranges: true,
           comments: false
         });
         return { ast };
@@ -2035,6 +2036,8 @@ var require_emitter = __commonJS({
         this.actors = opts.actors || (() => null);
         this.constants = opts.constants || {};
         this.scenes = opts.scenes || (() => false);
+        this.source = opts.source || "";
+        this.validateBody = opts.validateBody || (() => []);
         this.diagnostics = [];
         this.lines = [];
         this.depth = 0;
@@ -2102,6 +2105,26 @@ var require_emitter = __commonJS({
         return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires], waits: this.waits };
       }
       // Compile-time integer literal argument (optionally negated), or null + error.
+      // Body source of an anonymous `function() ... end` handler argument, checked
+      // as its own script. Returns the Lua text or null (error reported).
+      handlerBody(node, what) {
+        if (!node || node.type !== "FunctionDeclaration" || node.identifier || node.isLocal) {
+          this.error(node || {}, `${what} needs a function() ... end as its last argument`);
+          return null;
+        }
+        if (node.parameters.length) {
+          this.error(node, `${what} handler cannot have parameters`);
+          return null;
+        }
+        const body = node.body;
+        if (!body.length) return "";
+        const text = this.source.slice(body[0].range[0], body[body.length - 1].range[1]);
+        const first = body[0].loc.start.line;
+        for (const d of this.validateBody(text)) {
+          this.diagnostics.push({ ...d, line: (d.line || 1) + first - 1, message: `in ${what} handler: ${d.message}` });
+        }
+        return text;
+      }
       literalArg(node, what) {
         let n = node;
         let sign = 1;
@@ -2908,6 +2931,45 @@ var require_bindings = __commonJS({
           return { fn: "cameraShake", frames, magnitude, x: flags[0], y: flags[1] };
         }
       },
+      // Handlers: separate sub-scripts built from an anonymous function. Locals of
+      // the outer script are not visible inside (the body is its own script).
+      "on_input": {
+        params: ["int", "int", "function"],
+        returns: "void",
+        intrinsic(em, e, name) {
+          if (e.arguments.length !== 3) return em.error(e, `${name}(player, button, function() ... end)`), null;
+          const player = em.literalArg(e.arguments[0], `${name} player`);
+          if (player !== null && player !== 1 && player !== 2) em.error(e.arguments[0], `${name} player must be 1 or 2`);
+          const buttons = [];
+          const walk = (n) => {
+            if (n.type === "BinaryExpression" && n.operator === "|") return walk(n.left) && walk(n.right);
+            if (n.type === "Identifier" && /^BTN_[A-Z]+$/.test(n.name) && em.constants[n.name]) {
+              buttons.push(n.name.slice(4).toLowerCase());
+              return true;
+            }
+            em.error(n, `${name} button must be BTN_* constants joined with |`);
+            return false;
+          };
+          const ok = walk(e.arguments[1]);
+          const code = em.handlerBody(e.arguments[2], name);
+          if (player === null || player !== 1 && player !== 2 || !ok || code === null) return null;
+          return { fn: "onInput", player, buttons, code };
+        }
+      },
+      "on_timer": {
+        params: ["int", "int", "function"],
+        returns: "void",
+        intrinsic(em, e, name) {
+          if (e.arguments.length !== 3) return em.error(e, `${name}(timer, frames, function() ... end)`), null;
+          const timer = em.literalArg(e.arguments[0], `${name} timer`);
+          const frames = em.literalArg(e.arguments[1], `${name} frames`);
+          if (timer !== null && (timer < 1 || timer > 8)) em.error(e.arguments[0], `${name} timer must be 1..8`);
+          if (frames !== null && (frames < 1 || frames > 3600)) em.error(e.arguments[1], `${name} frames must be 1..3600`);
+          const code = em.handlerBody(e.arguments[2], name);
+          if (timer === null || frames === null || timer < 1 || timer > 8 || frames < 1 || frames > 3600 || code === null) return null;
+          return { fn: "onTimer", timer, frames, code };
+        }
+      },
       "scene.restart": {
         params: [],
         returns: "void",
@@ -2990,7 +3052,17 @@ var require_transpile = __commonJS({
           diagnostics: [{ severity: "error", ...parsed.error }]
         };
       }
-      const result = emit(parsed.ast, merged, { globals: opts.globals, actors: opts.actors, scenes: opts.scenes, constants, prefix: opts.prefix });
+      const result = emit(parsed.ast, merged, {
+        globals: opts.globals,
+        actors: opts.actors,
+        scenes: opts.scenes,
+        constants,
+        prefix: opts.prefix,
+        source: code,
+        // Handler bodies (on_input(...)) are separate scripts: check them with the
+        // same rules now so errors show up with the outer script's line numbers.
+        validateBody: (body) => transpile(body, { ...opts, prefix: void 0 }).diagnostics
+      });
       if (result.diagnostics.some((d) => d.severity === "error")) {
         result.lines = [];
       }
@@ -3072,7 +3144,7 @@ var require_luaEvent = __commonJS({
         }
       ];
       const compile = (input, helpers) => {
-        const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression, sceneSwitchUsingScriptValues, sceneRestart, actorMoveToScriptValues, cameraScrollToScriptValues, cameraShakeScriptValue } = helpers;
+        const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression, sceneSwitchUsingScriptValues, sceneRestart, actorMoveToScriptValues, cameraScrollToScriptValues, cameraShakeScriptValue, inputScriptSet, timerScriptSet } = helpers;
         const code = String(input.code || "").trimEnd();
         if (!code) return;
         const globals = resolver(input, variableAccess);
@@ -3091,6 +3163,8 @@ var require_luaEvent = __commonJS({
         const num = (value) => ({ type: "number", value });
         const engineCall = (m) => {
           if (m.fn === "sceneRestart") return sceneRestart();
+          if (m.fn === "onInput") return inputScriptSet(m.buttons, handlerScript(m.code), m.player);
+          if (m.fn === "onTimer") return timerScriptSet(m.frames, handlerScript(m.code), String(m.timer), "frames");
           if (m.fn === "cameraScrollTo") return cameraScrollToScriptValues(num(m.x), num(m.y), m.speed, "pixels");
           if (m.fn === "cameraShake") return cameraShakeScriptValue(m.x, m.y, m.frames, num(m.magnitude), "frames");
           if (m.fn === "actorMoveTo") {
@@ -3102,6 +3176,14 @@ var require_luaEvent = __commonJS({
             sceneSwitchUsingScriptValues(input.sceneId, num(at ? m.x : -1), num(at ? m.y : -1), at ? m.dir : "-1", false, false, "pixels");
           }
         };
+        let handlers = 0;
+        const handlerScript = (code2) => [
+          {
+            command: "PLUGIN_LUA_SCRIPT_ASYNC",
+            args: { ...input, code: code2 },
+            id: `00000000-0000-4000-8000-${String(++handlers).padStart(12, "0")}`
+          }
+        ];
         cmnt("Lua Script");
         startLine();
         emitStmt(stmtRaw("{"));

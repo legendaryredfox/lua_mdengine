@@ -51,6 +51,8 @@ class Emitter {
     this.constants = opts.constants || {};
     // opts.scenes(name) -> true when scene picker `name` (s1, s2) has a scene.
     this.scenes = opts.scenes || (() => false);
+    this.source = opts.source || "";
+    this.validateBody = opts.validateBody || (() => []);
     this.diagnostics = [];
     this.lines = [];
     this.depth = 0;
@@ -136,6 +138,27 @@ class Emitter {
   }
 
   // Compile-time integer literal argument (optionally negated), or null + error.
+  // Body source of an anonymous `function() ... end` handler argument, checked
+  // as its own script. Returns the Lua text or null (error reported).
+  handlerBody(node, what) {
+    if (!node || node.type !== "FunctionDeclaration" || node.identifier || node.isLocal) {
+      this.error(node || {}, `${what} needs a function() ... end as its last argument`);
+      return null;
+    }
+    if (node.parameters.length) {
+      this.error(node, `${what} handler cannot have parameters`);
+      return null;
+    }
+    const body = node.body;
+    if (!body.length) return "";
+    const text = this.source.slice(body[0].range[0], body[body.length - 1].range[1]);
+    const first = body[0].loc.start.line;
+    for (const d of this.validateBody(text)) {
+      this.diagnostics.push({ ...d, line: (d.line || 1) + first - 1, message: `in ${what} handler: ${d.message}` });
+    }
+    return text;
+  }
+
   literalArg(node, what) {
     let n = node;
     let sign = 1;
