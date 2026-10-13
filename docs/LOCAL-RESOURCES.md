@@ -16,6 +16,9 @@
 | `~/development/games/md_engine/{yay,nay,test_platformer}`, `~/Documents/Untitled` | MD Engine projects (all `plugins/` empty, never built as far as found) | test beds |
 | `~/.config/MD Engine/` | app config, `plugins/` (global, empty), `Settings` (recent projects) | |
 
+| `~/development/foxdecompiles/references/Genesis-Plus-GX` | Genesis Plus GX source | build the libretro core out of tree to run ROMs headless (see ROADMAP, `test/emulator.test.js`) |
+| `/usr/games/blastem`, `/usr/bin/retroarch`, `mednafen` | installed emulators | manual play; not scriptable headless here |
+
 ## Not useful here
 
 `LOVE-WrapLua`, `onelua_vita`, `raylib-lua-bindings*` (they embed Lua, not transpile), `romhacks`, `hardware`, `~/games/genesis` (ROM collection, only for emulator testing).
