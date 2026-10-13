@@ -37,8 +37,10 @@ function build(lua, { actor = false, hold = 0 } = {}) {
   const file = path.join(dir, "t.lua");
   // The build numbers variables by first use: reference v1 then v2 up front so
   // they are TBCE_Variables[0] and [1].
-  fs.writeFileSync(file, `v1 = v1\nv2 = v2\n${lua}`);
-  const args = [path.join(root, "tools/e2e.js"), file, "v1=7", "v2=12", "--build"];
+  // TBCE_Variables[0..1] belong to the engine's startup logo scene, so burn
+  // those two slots on v3/v4 and put v1/v2 at [2] and [3].
+  fs.writeFileSync(file, `v3 = v3\nv4 = v4\nv1 = v1\nv2 = v2\n${lua}`);
+  const args = [path.join(root, "tools/e2e.js"), file, "v1=7", "v2=12", "v3=3", "v4=4", "--build"];
   if (actor) args.push("--actor");
   const r = spawnSync("node", args, { encoding: "utf8", timeout: 600000 });
   const rom = /^ROM: (.*)$/m.exec(r.stdout);
@@ -48,7 +50,7 @@ function build(lua, { actor = false, hold = 0 } = {}) {
   return (frames) => {
     const out = spawnSync(
       harness(),
-      [core, rom[1], String(frames), (base).toString(16), (base + 2).toString(16)],
+      [core, rom[1], String(frames), (base + 4).toString(16), (base + 6).toString(16)],
       { encoding: "utf8", env: { ...process.env, RUN_ROM_HOLD: String(hold) } }
     );
     assert.strictEqual(out.status, 0, out.stderr);
@@ -58,8 +60,8 @@ function build(lua, { actor = false, hold = 0 } = {}) {
   };
 }
 
-// The engine's own logo scene runs first (about 100 frames) and uses the first
-// two variables, so read after that.
+// The engine's startup logo scene runs first (about 100 frames; scripts of the
+// first scene start after it). Read after that.
 const SETTLED = 400;
 
 test("emulator: arithmetic, loops, functions, fixed point", { skip, timeout: 700000 }, () => {
@@ -153,4 +155,24 @@ end`,
     { actor: true }
   );
   assert.deepStrictEqual(run(2500), [100, 60]);
+});
+
+// Regression for a trap: passing an engine variable to an engine helper (wait,
+// move_to) is unsafe, because the engine's own optimizer caches the variable in
+// a local (`const s16 __cse0`) at the first helper use and cannot see our raw
+// writes in between. Hence wait/move_to/scene.change_at only take literals.
+test("emulator: literal wait then move_to after raw variable writes", { skip, timeout: 700000 }, () => {
+  const run = build(
+    `if v2 == 0 then
+  v1 = 20
+  wait(20)
+  v1 = 100
+  v2 = 40
+  actor.move_to(self, 100, 40, 2)
+  v1 = actor.get_x(self)
+  v2 = actor.get_y(self)
+end`,
+    { actor: true }
+  );
+  assert.deepStrictEqual(run(1500), [100, 40]);
 });
