@@ -60,11 +60,11 @@ function createLuaEvent({ id, name, canWait }) {
     // jumping to a label inside a nested block (locals are static for that).
     emitStmt(stmtRaw("{"));
     for (const line of result.lines) {
-      const w = /^\s*\/\/@wait (\d+)$/.exec(line);
+      const w = /^\s*\/\/@wait ([\d.]+)(s?)$/.exec(line);
       const c = /^\s*\/\/@call (.*)$/.exec(line);
       if (w) {
         endLine(true);
-        wait({ type: "number", value: Number(w[1]) }, "frames");
+        wait({ type: "number", value: Number(w[1]) }, w[2] ? "time" : "frames");
         startLine();
       } else if (c) {
         endLine(true);

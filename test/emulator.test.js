@@ -128,3 +128,17 @@ if v1 == 5 then v2 = v2 + 1 end`,
   }
   assert.ok(seen.size > 1, "random never changed");
 });
+
+test("emulator: wait_seconds lasts about that many seconds", { skip, timeout: 700000 }, () => {
+  const run = build(
+    `if v2 == 0 then
+  v1 = 1
+  wait_seconds(10)
+  v1 = 2
+  v2 = 1
+end`,
+    { actor: true }
+  );
+  assert.deepStrictEqual(run(SETTLED), [1, 0]); // 10 s is about 600 frames, started near frame 100
+  assert.deepStrictEqual(run(1000), [2, 1]);
+});

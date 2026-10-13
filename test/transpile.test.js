@@ -386,3 +386,13 @@ test("input bindings", () => {
     ]
   );
 });
+
+test("wait_seconds", () => {
+  const r = transpile("wait_seconds(0.5)\nif true then wait_seconds(2) end");
+  assert.deepStrictEqual(r.diagnostics, []);
+  assert.strictEqual(r.waits, 2);
+  assert.deepStrictEqual(r.lines.filter((l) => l.includes("@wait")).map((l) => l.trim()), ["//@wait 0.5s", "//@wait 2s"]);
+  fails("local n = 1\nwait_seconds(n)", /number literal/);
+  fails("wait_seconds(61)", /0\.\.60/);
+  fails("local function f() wait_seconds(1) end\nf()", /cannot be used inside a function/);
+});

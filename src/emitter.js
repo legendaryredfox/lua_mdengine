@@ -11,6 +11,7 @@ const CTYPE = { int: "s16", bool: "bool", fix: "ff16" };
 
 // Marker line the event turns into the engine's wait helper call.
 const WAIT_MARK = "//@wait ";
+const WAIT_NAMES = new Set(["wait", "wait_seconds"]);
 // Marker line for an engine helper call made by the event: JSON {fn, ...}.
 const CALL_MARK = "//@call ";
 
@@ -23,7 +24,7 @@ function containsWait(_emitter, node) {
     node.type === "CallStatement" &&
     node.expression.type === "CallExpression" &&
     node.expression.base.type === "Identifier" &&
-    node.expression.base.name === "wait"
+    WAIT_NAMES.has(node.expression.base.name)
   ) return true;
   for (const key of Object.keys(node)) {
     if (key === "loc" || key === "range") continue;
@@ -153,19 +154,28 @@ class Emitter {
       st.type === "CallStatement" &&
       st.expression.type === "CallExpression" &&
       st.expression.base.type === "Identifier" &&
-      st.expression.base.name === "wait" &&
-      !this.lookup("wait")
+      WAIT_NAMES.has(st.expression.base.name) &&
+      !this.lookup(st.expression.base.name)
     );
   }
 
   waitStatement(s) {
+    const name = s.expression.base.name;
     const a = s.expression.arguments;
-    if (this.fns.length) return this.error(s, "wait() cannot be used inside a function");
-    if (a.length !== 1 || a[0].type !== "NumericLiteral" || isFloatRaw(a[0].raw) || a[0].value < 0 || a[0].value > 3600) {
-      return this.error(s, "wait() takes one integer literal, the number of frames (0..3600)");
+    if (this.fns.length) return this.error(s, `${name}() cannot be used inside a function`);
+    const num = a.length === 1 && a[0].type === "NumericLiteral" ? a[0] : null;
+    if (name === "wait") {
+      if (!num || isFloatRaw(num.raw) || num.value < 0 || num.value > 3600) {
+        return this.error(s, "wait() takes one integer literal, the number of frames (0..3600)");
+      }
+      this.waits++;
+      return this.out(`${WAIT_MARK}${num.value}`);
+    }
+    if (!num || num.value < 0 || num.value > 60) {
+      return this.error(s, "wait_seconds() takes one number literal, 0..60 seconds (e.g. 0.5)");
     }
     this.waits++;
-    this.out(`${WAIT_MARK}${a[0].value}`);
+    this.out(`${WAIT_MARK}${num.value}s`);
   }
 
   statements(list) {

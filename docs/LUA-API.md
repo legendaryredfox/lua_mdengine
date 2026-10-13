@@ -82,4 +82,5 @@ Types: `int` is a 16 bit signed integer, `fix` is 8.8 fixed point (`1.5`), `bool
 ## Statements handled by the language
 
 - `wait(frames)`: integer literal 0..3600, only in the "Lua Script (can wait)" event; allowed inside `if` and loops, not inside functions.
+- `wait_seconds(s)`: number literal 0..60 (e.g. `0.5`), same rules, uses the engine's time unit.
 - `--@c type name(type arg, ...)`: declare your own C function (types `s16`/`int`, `bool`, `ff16`; `void` return) and call it by name.

@@ -109,4 +109,6 @@ What we do:
 - When a script has any wait, every `local` (outside functions) is declared `static` (`static s16 n; n = init;`), because the callback returns at a wait and re-enters through the jump table; a `for` that contains a wait uses static `s32` counters and a static loop variable. Static storage is shared by every instance of the script (an actor script used by several actors shares them). Block scope keeps names from clashing between Lua events.
 - Differential-tested with `wait` as a no-op (same results as `lua5.4`), including waits in loops.
 
-Not done: seconds (`"time"` units), waiting on tweens, threads, `wait` in scene start scripts (check how the engine builds an async scene start).
+`wait_seconds(0.5)` (number literal 0..60) uses the engine's `"time"` unit (`TBCE_ScaleDuration`, 1.5 s became 90 frames); emulator-checked (10 s still waiting at frame 400, done by 1000).
+
+Not done: waiting on tweens, threads, `wait` in scene start scripts (check how the engine builds an async scene start).
