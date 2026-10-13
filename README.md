@@ -1,0 +1,64 @@
+# Lua scripting for MD Engine
+
+Write event scripts in Lua inside MD Engine (Two Black Cats). The Lua is
+transpiled to C when the project builds, so nothing runs a Lua VM on the
+Mega Drive (64 KB of RAM). It also adds an inline C event with the same
+variable pickers.
+
+## Install
+
+Copy or link the `plugin/` folder into a project as `plugins/lua/`:
+
+```
+ln -s $PWD/plugin <project>/plugins/lua
+```
+
+No engine files are patched. Tested with MD Engine 1.0.9.
+
+## Events
+
+| Event | Use |
+|-------|-----|
+| Lua Script | Lua in any script. Cannot `wait`. |
+| Lua Script (can wait) | Same, plus `wait(frames)`. Marks the surrounding script as async (actor, trigger, update, thread). |
+| C Script | Inline C. `v1`..`v8` name the variables picked in the event. |
+
+Each Lua event has pickers: `v1`..`v8` (engine variables, read and write as
+ints), `a1`..`a4` (actors; `self` is always the script owner) and `s1` (a
+scene). Only the ones the code mentions are used.
+
+## The language
+
+A typed subset, checked at build time. Mistakes become build warnings with line
+numbers, never wrong C.
+
+- Types: `int` (16 bit, wraps), `fix` (8.8 fixed point: `1.5`, range ±127.99), `bool`. A local keeps the type of its first value.
+- Conditions must be real booleans (`if x ~= 0`), because Lua treats 0 as true.
+- `local`, assignment (also `a, b = b, a`), `if`/`elseif`/`else`, `while`, `repeat`, numeric `for`, `break`, `do ... end`.
+- `local function f(a, b) ... return x end`: int parameters, recursion allowed, no function values.
+- `wait(60)` (frames, integer literal) in the "can wait" event, inside `if` and loops too. Locals become static in a script that waits, so instances of the same script share them.
+- Not supported: strings, tables, closures that escape, metatables, coroutines, `goto`, varargs, `^`, floats beyond fixed point.
+- `//` and `%` use Lua floor semantics. `+ - *` and bit operations wrap at 16 bits.
+
+Calls into the engine are listed in [docs/LUA-API.md](docs/LUA-API.md)
+(`actor.*`, `camera.*`, `scene.*`, `math.*`, `log`). Your own C functions:
+
+```lua
+--@c s16 limit(s16 v, s16 max)
+v1 = limit(v1, 100)
+```
+
+put the body in a plugin's `engine/src/plugins/*.c`.
+
+## Develop
+
+```
+npm install
+npm run build   # bundles src/ into plugin/events/*.js (generated, committed)
+npm test        # golden, differential (lua5.4 vs gcc), header compile tests
+npm run docs    # regenerate docs/LUA-API.md
+node tools/e2e.js script.lua v1=7 --build   # real engine export + ROM (needs Steam, xvfb)
+```
+
+Notes for contributors are in [docs/](docs/): `ROADMAP.md` (decisions and
+verified engine facts), `PLUGIN-FORMAT.md`, `ENGINE-ANALYSIS.md`.

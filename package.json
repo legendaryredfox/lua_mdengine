@@ -5,7 +5,8 @@
   "main": "src/transpile.js",
   "scripts": {
     "build": "node tools/build.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "docs": "node tools/gen-api.js"
   },
   "author": "",
   "license": "ISC",
