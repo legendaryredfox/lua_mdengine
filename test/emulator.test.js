@@ -113,3 +113,18 @@ if input.pressed(1, BTN_LEFT) then v2 = 1 else v2 = 2 end`;
   const right = build(lua, { actor: true, hold: 1 << 7 }); // libretro RIGHT
   assert.deepStrictEqual(right(SETTLED), [1, 2]);
 });
+
+test("emulator: math.random stays inside its range and varies", { skip, timeout: 700000 }, () => {
+  const run = build(
+    `v1 = math.random(5, 9)
+if v1 == 5 then v2 = v2 + 1 end`,
+    { actor: true }
+  );
+  const seen = new Set();
+  for (const frames of [400, 411, 423, 437, 451, 468, 480, 495]) {
+    const [v1] = run(frames);
+    assert.ok(v1 >= 5 && v1 <= 9, `random gave ${v1}`);
+    seen.add(v1);
+  }
+  assert.ok(seen.size > 1, "random never changed");
+});

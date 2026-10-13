@@ -140,3 +140,9 @@ test("input bindings compile against real headers", { skip }, () => {
   );
   assert.strictEqual(r.status, 0, r.stderr);
 });
+
+test("math.random compiles against real headers", { skip }, () => {
+  const dir = setup("#define TBCE_VARCOUNT 2");
+  const r = compileLua(dir, "v1 = math.random(1, 6) + math.random(-3, v2)");
+  assert.strictEqual(r.status, 0, r.stderr);
+});

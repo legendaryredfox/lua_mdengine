@@ -18,6 +18,7 @@ Types: `int` is a 16 bit signed integer, `fix` is 8.8 fixed point (`1.5`), `bool
 | `math.min(number, number) -> number` | `(s16)TBCE_Min($1, $2)` |  |
 | `math.max(number, number) -> number` | `(s16)TBCE_Max($1, $2)` |  |
 | `math.clamp(number, number, number) -> number` | `(s16)TBCE_Clamp($1, $2, $3)` |  |
+| `math.random(int, int) -> int` | `(s16)TBCE_RandomRange($1, $2)` |  |
 | `math.floor(number) -> int` | `$1` (fix: `(s16)($1 >> 8)`) |  |
 | `math.ceil(number) -> int` | `$1` (fix: `(s16)(((s32)$1 + 255) >> 8)`) |  |
 | `math.sin100(int) -> int` | `TBCE_Sin` |  |
