@@ -420,3 +420,11 @@ test("actor.move_to is a blocking call marker", () => {
   const loop = transpile("local k = 0\nwhile k < 2 do k = k + 1 actor.move_to(self, 9, 9, 1) end", { actors });
   assert.ok(loop.lines.includes("static s16 k_1;"));
 });
+
+test("nested unary minus does not become a decrement", () => {
+  assert.deepStrictEqual(ok("local a = 3\nlocal b = -(-a)\nlocal c = -(-3)"), [
+    "s16 a_1 = 3;",
+    "s16 b_2 = (-((-(a_1))));",
+    "s16 c_3 = (-(-3));",
+  ]);
+});

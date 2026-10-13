@@ -567,8 +567,8 @@ class Emitter {
     if (!a.type) return a;
     switch (e.operator) {
       case "-":
-        if (a.type === "fix") return { code: `(-${a.code})`, type: "fix" };
-        return this.need(e.argument, a, "int") ? { code: `(-${a.code})`, type: "int" } : bad();
+        if (a.type === "fix") return { code: `(-(${a.code}))`, type: "fix" };
+        return this.need(e.argument, a, "int") ? { code: `(-(${a.code}))`, type: "int" } : bad();
       case "~":
         return this.need(e.argument, a, "int") ? { code: `(s16)(~${a.code})`, type: "int" } : bad();
       case "not":
