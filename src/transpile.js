@@ -1,6 +1,6 @@
 const { parse } = require("./parser");
 const { emit } = require("./emitter");
-const { bindings } = require("./bindings");
+const { bindings, constants } = require("./bindings");
 const { extractDecls } = require("./cdecl");
 
 // Lua source -> { lines, diagnostics }. opts.globals(name) maps a name to the
@@ -28,7 +28,7 @@ function transpile(code, opts = {}) {
       diagnostics: [{ severity: "error", ...parsed.error }],
     };
   }
-  const result = emit(parsed.ast, merged, { globals: opts.globals, prefix: opts.prefix });
+  const result = emit(parsed.ast, merged, { globals: opts.globals, actors: opts.actors, constants, prefix: opts.prefix });
   if (result.diagnostics.some((d) => d.severity === "error")) {
     result.lines = [];
     delete result.parts;

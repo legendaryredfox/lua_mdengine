@@ -7,6 +7,16 @@
 const call = (c, params, returns = "void", requires) => ({ c, params, returns, requires });
 
 const CAM = "TBCE_NEEDS_CAMERA";
+const PHYS = "TBCE_NEEDS_PHYSICS";
+
+// Constants usable as plain names in Lua (all ints).
+const constants = {
+  DIR_NONE: "DIR_NONE",
+  DIR_UP: "DIR_UP",
+  DIR_DOWN: "DIR_DOWN",
+  DIR_LEFT: "DIR_LEFT",
+  DIR_RIGHT: "DIR_RIGHT",
+};
 
 const bindings = {
   // TBCE_LogParam(fmt, value) is used by the engine HAL (TBCE_Hal.c).
@@ -35,6 +45,26 @@ const bindings = {
   "math.cos100": call("TBCE_Cos", ["int"], "int"), // cos(deg) * 100, -100..100
   "math.atan2_deg": call("TBCE_Atan2", ["int", "int"], "int"), // (y, x) -> 0..359
 
+  // Actors (modules/core TBCE_Actor.h; C shapes seen in a real export). The
+  // first argument is an actor handle: `self` or a picker a1..a4. Several of
+  // these are multi-statement macros, fine because calls are always emitted as
+  // braced statements. Velocities are pixels per second.
+  "actor.set_position": call("TBCE_ActorTeleportXY", ["actor", "int", "int"]),
+  "actor.translate": { format: "TBCE_ActorSetRelativeX($1, $2); TBCE_ActorSetRelativeY($1, $3)", params: ["actor", "int", "int"], returns: "void" },
+  "actor.get_x": { format: "(s16)TBCE_ActorGetX($1)", params: ["actor"], returns: "int" },
+  "actor.get_y": { format: "(s16)TBCE_ActorGetY($1)", params: ["actor"], returns: "int" },
+  "actor.set_velocity_x": call("TBCE_ActorSetVelocityX", ["actor", "int"], "void", PHYS),
+  "actor.set_velocity_y": call("TBCE_ActorSetVelocityY", ["actor", "int"], "void", PHYS),
+  "actor.get_velocity_x": call("TBCE_ActorGetVelocityX", ["actor"], "int", PHYS),
+  "actor.get_velocity_y": call("TBCE_ActorGetVelocityY", ["actor"], "int", PHYS),
+  "actor.set_direction": call("TBCE_ActorSetDirection", ["actor", "int"]),
+  "actor.get_direction": { format: "(s16)TBCE_ActorGetDirection($1)", params: ["actor"], returns: "int" },
+  "actor.show": call("TBCE_ActorShow", ["actor"]),
+  "actor.hide": call("TBCE_ActorHide", ["actor"]),
+  "actor.set_frame": call("TBCE_ActorSpriteSetFrame", ["actor", "int"]),
+  "actor.flip_x": call("TBCE_ActorFlipX", ["actor", "bool"]),
+  "actor.flip_y": call("TBCE_ActorFlipY", ["actor", "bool"]),
+
   // Camera: non-blocking calls, signatures from appData/engine/modules/TBCE_Camera.h.
 // The whole header sits behind #ifdef TBCE_NEEDS_CAMERA, so each entry requires it.
   "camera.set_position": call("TBCE_CameraSetPosition", ["int", "int"], "void", CAM),
@@ -49,4 +79,4 @@ const bindings = {
   "camera.stop_shake": call("TBCE_CameraStopShake", [], "void", CAM),
 };
 
-module.exports = { bindings };
+module.exports = { bindings, constants };

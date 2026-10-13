@@ -2013,6 +2013,8 @@ var require_emitter = __commonJS({
       constructor(bindings, opts = {}) {
         this.bindings = bindings;
         this.globals = opts.globals || (() => null);
+        this.actors = opts.actors || (() => null);
+        this.constants = opts.constants || {};
         this.diagnostics = [];
         this.lines = [];
         this.depth = 0;
@@ -2165,6 +2167,7 @@ var require_emitter = __commonJS({
         s.variables.forEach((v, i) => {
           const { code, type } = inits[i];
           if (!type) return;
+          if (type === "actor") return this.error(v, "actors cannot be stored in variables; pass self / a1..a4 directly");
           const cname = this.declare(v, v.name, type);
           if (this.suspend && this.scopes.length === 1 && !this.fns.length) {
             this.prelude.push(`static ${CTYPE[type]} ${cname};`);
@@ -2387,6 +2390,11 @@ var require_emitter = __commonJS({
             return { code: e.value ? "1" : "0", type: "bool" };
           case "Identifier": {
             const v = this.lookup(e.name) || this.global(e.name);
+            if (!v && this.constants[e.name]) return { code: this.constants[e.name], type: "int" };
+            if (!v) {
+              const actor = this.actor(e.name);
+              if (actor) return { code: actor, type: "actor" };
+            }
             if (!v) {
               this.error(e, `unknown variable '${e.name}'`);
               return { code: "0", type: null };
@@ -2418,6 +2426,12 @@ var require_emitter = __commonJS({
             this.error(e, `unsupported expression: ${e.type}`);
             return { code: "0", type: null };
         }
+      }
+      // Actor handle (`self` or an actor picker): only valid as a call argument.
+      actor(name) {
+        if (!this.actorCache) this.actorCache = /* @__PURE__ */ new Map();
+        if (!this.actorCache.has(name)) this.actorCache.set(name, this.actors(name));
+        return this.actorCache.get(name);
       }
       // Named engine variable (an event variable field): resolved by the host
       // through opts.globals, which returns the C lvalue. Always an int (s16).
@@ -2645,6 +2659,7 @@ var require_emitter = __commonJS({
         const code = fmt ? fmt.replace(/\$(\d+)/g, (_, n) => args[n - 1]) : `${binding.c}(${args.join(", ")})`;
         const type = binding.returns === "num" ? anyFix ? "fix" : "int" : binding.returns;
         if (binding.prototype) this.protos.add(binding.prototype);
+        if (binding.requires) this.requires.add(binding.requires);
         return { code, type, requires: binding.requires, name };
       }
     };
@@ -2669,6 +2684,14 @@ var require_bindings = __commonJS({
   "src/bindings.js"(exports2, module2) {
     var call = (c, params, returns = "void", requires) => ({ c, params, returns, requires });
     var CAM = "TBCE_NEEDS_CAMERA";
+    var PHYS = "TBCE_NEEDS_PHYSICS";
+    var constants = {
+      DIR_NONE: "DIR_NONE",
+      DIR_UP: "DIR_UP",
+      DIR_DOWN: "DIR_DOWN",
+      DIR_LEFT: "DIR_LEFT",
+      DIR_RIGHT: "DIR_RIGHT"
+    };
     var bindings = {
       // TBCE_LogParam(fmt, value) is used by the engine HAL (TBCE_Hal.c).
       log: {
@@ -2696,6 +2719,25 @@ var require_bindings = __commonJS({
       // cos(deg) * 100, -100..100
       "math.atan2_deg": call("TBCE_Atan2", ["int", "int"], "int"),
       // (y, x) -> 0..359
+      // Actors (modules/core TBCE_Actor.h; C shapes seen in a real export). The
+      // first argument is an actor handle: `self` or a picker a1..a4. Several of
+      // these are multi-statement macros, fine because calls are always emitted as
+      // braced statements. Velocities are pixels per second.
+      "actor.set_position": call("TBCE_ActorTeleportXY", ["actor", "int", "int"]),
+      "actor.translate": { format: "TBCE_ActorSetRelativeX($1, $2); TBCE_ActorSetRelativeY($1, $3)", params: ["actor", "int", "int"], returns: "void" },
+      "actor.get_x": { format: "(s16)TBCE_ActorGetX($1)", params: ["actor"], returns: "int" },
+      "actor.get_y": { format: "(s16)TBCE_ActorGetY($1)", params: ["actor"], returns: "int" },
+      "actor.set_velocity_x": call("TBCE_ActorSetVelocityX", ["actor", "int"], "void", PHYS),
+      "actor.set_velocity_y": call("TBCE_ActorSetVelocityY", ["actor", "int"], "void", PHYS),
+      "actor.get_velocity_x": call("TBCE_ActorGetVelocityX", ["actor"], "int", PHYS),
+      "actor.get_velocity_y": call("TBCE_ActorGetVelocityY", ["actor"], "int", PHYS),
+      "actor.set_direction": call("TBCE_ActorSetDirection", ["actor", "int"]),
+      "actor.get_direction": { format: "(s16)TBCE_ActorGetDirection($1)", params: ["actor"], returns: "int" },
+      "actor.show": call("TBCE_ActorShow", ["actor"]),
+      "actor.hide": call("TBCE_ActorHide", ["actor"]),
+      "actor.set_frame": call("TBCE_ActorSpriteSetFrame", ["actor", "int"]),
+      "actor.flip_x": call("TBCE_ActorFlipX", ["actor", "bool"]),
+      "actor.flip_y": call("TBCE_ActorFlipY", ["actor", "bool"]),
       // Camera: non-blocking calls, signatures from appData/engine/modules/TBCE_Camera.h.
       // The whole header sits behind #ifdef TBCE_NEEDS_CAMERA, so each entry requires it.
       "camera.set_position": call("TBCE_CameraSetPosition", ["int", "int"], "void", CAM),
@@ -2709,7 +2751,7 @@ var require_bindings = __commonJS({
       "camera.shake": call("TBCE_CameraShake", ["bool", "bool", "int"], "void", CAM),
       "camera.stop_shake": call("TBCE_CameraStopShake", [], "void", CAM)
     };
-    module2.exports = { bindings };
+    module2.exports = { bindings, constants };
   }
 });
 
@@ -2758,7 +2800,7 @@ var require_transpile = __commonJS({
   "src/transpile.js"(exports2, module2) {
     var { parse } = require_parser();
     var { emit } = require_emitter();
-    var { bindings } = require_bindings();
+    var { bindings, constants } = require_bindings();
     var { extractDecls } = require_cdecl();
     function transpile(code, opts = {}) {
       const decls = extractDecls(code);
@@ -2782,7 +2824,7 @@ var require_transpile = __commonJS({
           diagnostics: [{ severity: "error", ...parsed.error }]
         };
       }
-      const result = emit(parsed.ast, merged, { globals: opts.globals, prefix: opts.prefix });
+      const result = emit(parsed.ast, merged, { globals: opts.globals, actors: opts.actors, constants, prefix: opts.prefix });
       if (result.diagnostics.some((d) => d.severity === "error")) {
         result.lines = [];
         delete result.parts;
@@ -2806,7 +2848,20 @@ var require_varFields = __commonJS({
       width: "50%"
     }));
     var resolver = (input, variableAccess) => (name) => VAR_SLOTS.includes(name) && input[name] ? variableAccess(input[name]) : null;
-    module2.exports = { VAR_SLOTS, varFields, resolver };
+    var ACTOR_SLOTS = ["a1", "a2", "a3", "a4"];
+    var actorFields = (lang) => ACTOR_SLOTS.map((key) => ({
+      key,
+      label: `${lang} actor ${key}`,
+      description: `Actor that ${lang} code names '${key}' (self is always the script owner)`,
+      type: "actor",
+      defaultValue: "$self$",
+      width: "50%"
+    }));
+    var actorResolver = (input, actorExpression) => (name) => {
+      if (name === "self") return actorExpression("$self$");
+      return ACTOR_SLOTS.includes(name) && input[name] ? actorExpression(input[name]) : null;
+    };
+    module2.exports = { VAR_SLOTS, varFields, resolver, ACTOR_SLOTS, actorFields, actorResolver };
   }
 });
 
@@ -2814,11 +2869,12 @@ var require_varFields = __commonJS({
 var require_luaEvent = __commonJS({
   "src/luaEvent.js"(exports2, module2) {
     var { transpile } = require_transpile();
-    var { varFields, resolver } = require_varFields();
+    var { varFields, resolver, actorFields, actorResolver } = require_varFields();
     var eventCounter = 0;
     function createLuaEvent2({ id, name, canWait }) {
       const fields = [
         ...varFields("Lua"),
+        ...actorFields("Lua"),
         {
           key: "code",
           label: "Lua code",
@@ -2829,18 +2885,19 @@ var require_luaEvent = __commonJS({
         }
       ];
       const compile = (input, helpers) => {
-        const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait } = helpers;
+        const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression } = helpers;
         const code = String(input.code || "").trimEnd();
         if (!code) return;
         const globals = resolver(input, variableAccess);
-        let result = transpile(code, { globals });
+        const actors = actorResolver(input, actorExpression);
+        let result = transpile(code, { globals, actors });
         const suspended = result.parts && result.parts.waits.length > 0;
         if (suspended && result.lines.length) {
           if (!canWait) {
             warnings(`${name}: wait() needs the "Lua Script (can wait)" event`);
             return;
           }
-          result = transpile(code, { globals, prefix: `e${++eventCounter}_` });
+          result = transpile(code, { globals, actors, prefix: `e${++eventCounter}_` });
         }
         for (const d of result.diagnostics) {
           warnings(`${name} line ${d.line}: ${d.message}`);

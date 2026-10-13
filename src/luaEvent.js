@@ -1,5 +1,5 @@
 const { transpile } = require("./transpile");
-const { varFields, resolver } = require("./varFields");
+const { varFields, resolver, actorFields, actorResolver } = require("./varFields");
 
 let eventCounter = 0;
 
@@ -9,6 +9,7 @@ let eventCounter = 0;
 function createLuaEvent({ id, name, canWait }) {
   const fields = [
     ...varFields("Lua"),
+    ...actorFields("Lua"),
     {
       key: "code",
       label: "Lua code",
@@ -20,13 +21,14 @@ function createLuaEvent({ id, name, canWait }) {
   ];
 
   const compile = (input, helpers) => {
-    const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait } = helpers;
+    const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression } = helpers;
 
     const code = String(input.code || "").trimEnd();
     if (!code) return;
 
     const globals = resolver(input, variableAccess);
-    let result = transpile(code, { globals });
+    const actors = actorResolver(input, actorExpression);
+    let result = transpile(code, { globals, actors });
     const suspended = result.parts && result.parts.waits.length > 0;
     if (suspended && result.lines.length) {
       if (!canWait) {
@@ -34,7 +36,7 @@ function createLuaEvent({ id, name, canWait }) {
         return;
       }
       // Locals become static in the callback: keep names unique per event.
-      result = transpile(code, { globals, prefix: `e${++eventCounter}_` });
+      result = transpile(code, { globals, actors, prefix: `e${++eventCounter}_` });
     }
 
     for (const d of result.diagnostics) {

@@ -18,4 +18,24 @@ const varFields = (lang) =>
 const resolver = (input, variableAccess) => (name) =>
   VAR_SLOTS.includes(name) && input[name] ? variableAccess(input[name]) : null;
 
-module.exports = { VAR_SLOTS, varFields, resolver };
+// Actor handles: `self` is the script owner, a1..a4 are pickers.
+const ACTOR_SLOTS = ["a1", "a2", "a3", "a4"];
+
+const actorFields = (lang) =>
+  ACTOR_SLOTS.map((key) => ({
+    key,
+    label: `${lang} actor ${key}`,
+    description: `Actor that ${lang} code names '${key}' (self is always the script owner)`,
+    type: "actor",
+    defaultValue: "$self$",
+    width: "50%",
+  }));
+
+// name -> C expression via helpers.actorExpression (which also makes the build
+// declare the pointer in the function prologue, for sync and async scripts).
+const actorResolver = (input, actorExpression) => (name) => {
+  if (name === "self") return actorExpression("$self$");
+  return ACTOR_SLOTS.includes(name) && input[name] ? actorExpression(input[name]) : null;
+};
+
+module.exports = { VAR_SLOTS, varFields, resolver, ACTOR_SLOTS, actorFields, actorResolver };

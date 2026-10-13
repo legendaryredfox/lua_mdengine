@@ -280,3 +280,39 @@ test("wait errors", () => {
   fails("wait(4000)", /integer literal/);
   fails("wait()", /integer literal/);
 });
+
+const actors = (n) => ({ self: "__self", a1: "__a0" }[n] || null);
+
+test("actor bindings", () => {
+  const r = transpile(
+    "actor.set_position(self, 10, 20)\nlocal x = actor.get_x(a1)\nactor.translate(self, x, -4)\nactor.set_direction(self, DIR_LEFT)\nactor.flip_x(a1, true)",
+    { actors }
+  );
+  assert.deepStrictEqual(r.diagnostics, []);
+  assert.deepStrictEqual(r.lines, [
+    "TBCE_ActorTeleportXY(__self, 10, 20);",
+    "s16 x_1 = (s16)TBCE_ActorGetX(__a0);",
+    "TBCE_ActorSetRelativeX(__self, x_1); TBCE_ActorSetRelativeY(__self, -4);",
+    "TBCE_ActorSetDirection(__self, DIR_LEFT);",
+    "TBCE_ActorFlipX(__a0, 1);",
+  ]);
+});
+
+test("actor handle errors", () => {
+  const bad = (lua, re) => {
+    const r = transpile(lua, { actors });
+    assert.deepStrictEqual(r.lines, []);
+    assert.ok(r.diagnostics.some((d) => re.test(d.message)), JSON.stringify(r.diagnostics));
+  };
+  bad("local a = self", /actors cannot be stored/);
+  bad("actor.hide(1)", /argument 1 must be actor, got int/);
+  bad("actor.hide()", /takes 1 argument/);
+  bad("local x = self + 1", /expected int, got actor/);
+  bad("actor.hide(a2)", /unknown variable 'a2'/);
+  bad("self = 1", /unknown variable|can only assign/);
+});
+
+test("requires is reported for calls used as expressions", () => {
+  const r = transpile("local v = actor.get_velocity_x(self)", { actors });
+  assert.deepStrictEqual(r.requires, ["TBCE_NEEDS_PHYSICS"]);
+});

@@ -20,6 +20,9 @@ class Emitter {
     this.bindings = bindings;
     // opts.globals(name) -> C lvalue string for a named engine variable, or null.
     this.globals = opts.globals || (() => null);
+    // opts.actors(name) -> C expression of an actor pointer, or null.
+    this.actors = opts.actors || (() => null);
+    this.constants = opts.constants || {};
     this.diagnostics = [];
     this.lines = [];
     this.depth = 0;
@@ -202,6 +205,7 @@ class Emitter {
     s.variables.forEach((v, i) => {
       const { code, type } = inits[i];
       if (!type) return;
+      if (type === "actor") return this.error(v, "actors cannot be stored in variables; pass self / a1..a4 directly");
       const cname = this.declare(v, v.name, type);
       if (this.suspend && this.scopes.length === 1 && !this.fns.length) {
         // Must survive the callback returning at a wait: static storage.
@@ -449,6 +453,11 @@ class Emitter {
         return { code: e.value ? "1" : "0", type: "bool" };
       case "Identifier": {
         const v = this.lookup(e.name) || this.global(e.name);
+        if (!v && this.constants[e.name]) return { code: this.constants[e.name], type: "int" };
+        if (!v) {
+          const actor = this.actor(e.name);
+          if (actor) return { code: actor, type: "actor" };
+        }
         if (!v) {
           this.error(e, `unknown variable '${e.name}'`);
           return { code: "0", type: null };
@@ -480,6 +489,13 @@ class Emitter {
         this.error(e, `unsupported expression: ${e.type}`);
         return { code: "0", type: null };
     }
+  }
+
+  // Actor handle (`self` or an actor picker): only valid as a call argument.
+  actor(name) {
+    if (!this.actorCache) this.actorCache = new Map();
+    if (!this.actorCache.has(name)) this.actorCache.set(name, this.actors(name));
+    return this.actorCache.get(name);
   }
 
   // Named engine variable (an event variable field): resolved by the host
@@ -728,6 +744,7 @@ class Emitter {
       : `${binding.c}(${args.join(", ")})`;
     const type = binding.returns === "num" ? (anyFix ? "fix" : "int") : binding.returns;
     if (binding.prototype) this.protos.add(binding.prototype);
+    if (binding.requires) this.requires.add(binding.requires); // also when used inside an expression
     return { code, type, requires: binding.requires, name };
 
   }

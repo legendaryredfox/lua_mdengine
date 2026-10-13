@@ -30,12 +30,12 @@ function setup(globals) {
 }
 
 function compileLua(dir, lua) {
-  const r = transpile(lua, { globals: (n) => ({ v1: "TBCE_Variables[0]", v2: "TBCE_Variables[1]" }[n] || null) });
+  const r = transpile(lua, { actors: (n) => ({ self: "__self", a1: "__a0" }[n] || null), globals: (n) => ({ v1: "TBCE_Variables[0]", v2: "TBCE_Variables[1]" }[n] || null) });
   assert.deepStrictEqual(r.diagnostics, []);
   const file = path.join(dir, "t.c");
   fs.writeFileSync(
     file,
-    `#include "TBCE/TBCE_Inc.h"\nIMPORT_TBCE();\nvoid f(void) {\n${r.lines.join("\n")}\n}\n`
+    `#include "TBCE/TBCE_Inc.h"\nIMPORT_TBCE();\nvoid f(void) {\nTBCE_Actor* __self = 0; TBCE_Actor* __a0 = 0;\n${r.lines.join("\n")}\n}\n`
   );
   const args = [
     "-fsyntax-only",
@@ -107,6 +107,27 @@ test("user C function directives compile against real headers", { skip }, () => 
   const r = compileLua(
     dir,
     "--@c s16 limit(s16 v, s16 max)\n--@c void ping()\n--@c bool near(ff16 d)\nv1 = limit(v2, 5)\nif near(1.5) then ping() end"
+  );
+  assert.strictEqual(r.status, 0, r.stderr);
+});
+
+test("actor bindings compile against real headers", { skip }, () => {
+  const dir = setup("#define TBCE_VARCOUNT 2\n#define TBCE_NEEDS_PHYSICS 1");
+  const r = compileLua(
+    dir,
+    [
+      "actor.set_position(self, 10, 20)",
+      "actor.translate(a1, 3, -4)",
+      "v1 = actor.get_x(self) + actor.get_y(a1) + actor.get_velocity_x(self) + actor.get_direction(a1)",
+      "actor.set_velocity_x(self, 2)",
+      "actor.set_velocity_y(self, -3)",
+      "actor.set_direction(self, DIR_LEFT)",
+      "actor.show(self)",
+      "actor.hide(a1)",
+      "actor.set_frame(self, 2)",
+      "actor.flip_x(self, true)",
+      "actor.flip_y(a1, false)",
+    ].join("\n")
   );
   assert.strictEqual(r.status, 0, r.stderr);
 });

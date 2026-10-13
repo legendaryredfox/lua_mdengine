@@ -78,7 +78,20 @@ var require_varFields = __commonJS({
       width: "50%"
     }));
     var resolver2 = (input, variableAccess) => (name2) => VAR_SLOTS.includes(name2) && input[name2] ? variableAccess(input[name2]) : null;
-    module2.exports = { VAR_SLOTS, varFields: varFields2, resolver: resolver2 };
+    var ACTOR_SLOTS = ["a1", "a2", "a3", "a4"];
+    var actorFields = (lang) => ACTOR_SLOTS.map((key) => ({
+      key,
+      label: `${lang} actor ${key}`,
+      description: `Actor that ${lang} code names '${key}' (self is always the script owner)`,
+      type: "actor",
+      defaultValue: "$self$",
+      width: "50%"
+    }));
+    var actorResolver = (input, actorExpression) => (name2) => {
+      if (name2 === "self") return actorExpression("$self$");
+      return ACTOR_SLOTS.includes(name2) && input[name2] ? actorExpression(input[name2]) : null;
+    };
+    module2.exports = { VAR_SLOTS, varFields: varFields2, resolver: resolver2, ACTOR_SLOTS, actorFields, actorResolver };
   }
 });
 
