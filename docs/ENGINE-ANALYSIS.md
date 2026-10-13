@@ -111,3 +111,4 @@ The Mega Drive has 64 KB of main RAM (68000 at ~7.6 MHz). A Lua VM needs far mor
 - Variables: ids are remapped to dense `TBCE_Variables[]` indexes by first use; `TBCE_VARCOUNT` (in generated `TBCE_Globals.h`) equals the used count (minimum 2).
 - `registerCDefine` adds feature defines to `TBCE_Globals.h`.
 - Nested C functions, `ff16`, `_Static_assert` all compile in the real toolchain.
+- Plugin C files (verified with `references/CustomCFunction`): `plugins/<name>/engine/src/plugins/*.{c,h}` are copied to `<export>/src/plugins/` and compiled by the normal build (ROM built). Scene files do NOT include the plugin header: `stmtCall("myCFunction")` emits a bare `myCFunction();` and only builds because gcc 13 treats the implicit declaration as a warning. Anything with arguments or a non-int return needs its own prototype emitted by the event (e.g. an `extern` line via `stmtRaw`) or a header the bindings include.
