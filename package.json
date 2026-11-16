@@ -10,7 +10,7 @@
     "package": "npm run build && node tools/package.js"
   },
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "type": "commonjs",
   "devDependencies": {
     "esbuild": "^0.28.2",

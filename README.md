@@ -13,7 +13,7 @@ Copy or link the `plugin/` folder into a project as `plugins/lua/`:
 ln -s $PWD/plugin <project>/plugins/lua
 ```
 
-No engine files are patched. Tested with MD Engine 1.0.9.
+No engine files are patched. Tested with MD Engine 1.1.1.
 
 ## Events
 
@@ -67,3 +67,11 @@ node tools/e2e.js script.lua v1=7 --build   # real engine export + ROM (needs St
 
 Notes for contributors are in [docs/](docs/): `ROADMAP.md` (decisions and
 verified engine facts), `PLUGIN-FORMAT.md`, `ENGINE-ANALYSIS.md`.
+
+## License
+
+MIT, see [LICENSE](LICENSE). `references/CustomCFunction/` is the official sample
+plugin from [MDEngine-Plugins](https://github.com/TwoBlackCatsGames/MDEngine-Plugins)
+(MIT, Two Black Cats), kept as a reference with its own license file. The bundled
+`luaparse` is MIT. This project is not affiliated with Two Black Cats; it contains
+no MD Engine files.
