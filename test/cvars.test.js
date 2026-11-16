@@ -49,6 +49,7 @@ test("usedModules finds engine modules from API names", () => {
   assert.deepStrictEqual(usedModules("TBCE_CameraShake(1,0,2); TBCE_TimerStart(0); TBCE_Variables[0] = 1;"), ["NEEDS_CAMERA", "NEEDS_TIMERS"]);
   assert.deepStrictEqual(usedModules('// TBCE_CameraReset();\n/* TBCE_TweenStart */ puts("TBCE_Physics");'), []);
   assert.deepStrictEqual(usedModules("x = TBCE_ActorHide;"), []);
+  assert.deepStrictEqual(usedModules("TBCE_PaletteCycleStop(0); TBCE_LineWaveStop(BG_A);"), ["NEEDS_LINE_WAVE", "NEEDS_PALETTE_CYCLE"]);
 });
 
 test("C event registers the modules it uses", () => {

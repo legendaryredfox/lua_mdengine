@@ -13,6 +13,8 @@ const PREFIXES = [
   ["TBCE_Pathfind", "NEEDS_PATHFINDING"],
   ["TBCE_Array", "NEEDS_ARRAYS"],
   ["TBCE_Physics", "NEEDS_PHYSICS"],
+  ["TBCE_PaletteCycle", "NEEDS_PALETTE_CYCLE"],
+  ["TBCE_LineWave", "NEEDS_LINE_WAVE"],
 ];
 
 // Blank out comments, string and char literals (keeps newlines).

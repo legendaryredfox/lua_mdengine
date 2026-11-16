@@ -110,4 +110,4 @@ node tools/e2e.js script.lua v1=7 --build                                       
 
 The engine needs a running Steam client even headless (without it: "MD Engine couldn't reach Steam", no export). Start Steam first.
 
-`engine/engine.json` `version` should equal the engine version (1.0.9) or the export warns that the plugin is for an older engine.
+`engine/engine.json` `version` should equal the engine version (1.1.1) or the export warns that the plugin is for an older engine.

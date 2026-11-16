@@ -129,7 +129,9 @@ var require_cmodules = __commonJS({
       ["TBCE_Projectile", "NEEDS_PROJECTILES"],
       ["TBCE_Pathfind", "NEEDS_PATHFINDING"],
       ["TBCE_Array", "NEEDS_ARRAYS"],
-      ["TBCE_Physics", "NEEDS_PHYSICS"]
+      ["TBCE_Physics", "NEEDS_PHYSICS"],
+      ["TBCE_PaletteCycle", "NEEDS_PALETTE_CYCLE"],
+      ["TBCE_LineWave", "NEEDS_LINE_WAVE"]
     ];
     function stripNonCode(code) {
       return code.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, (m) => m.replace(/[^\n]/g, " "));

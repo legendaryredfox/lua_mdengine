@@ -216,6 +216,25 @@ test("fixed point", () => {
   fails("local f = 1.5\nif f then end", /condition must be boolean/);
 });
 
+test("palette cycle and scroll wave bindings (engine 1.1.0+)", () => {
+  assert.deepStrictEqual(ok("palette.cycle_start(0, 0, 2, 4, 3, CYCLE_PINGPONG)\npalette.cycle_stop(0)"), [
+    "#ifndef TBCE_NEEDS_PALETTE_CYCLE",
+    '#error "palette.cycle_start() needs TBCE_NEEDS_PALETTE_CYCLE; enable that engine feature in the project"',
+    "#endif",
+    "TBCE_PaletteCycleStart(0, 0, 2, 4, 3, TBCE_PALETTE_CYCLE_PINGPONG);",
+    "#ifndef TBCE_NEEDS_PALETTE_CYCLE",
+    '#error "palette.cycle_stop() needs TBCE_NEEDS_PALETTE_CYCLE; enable that engine feature in the project"',
+    "#endif",
+    "TBCE_PaletteCycleStop(0);",
+  ]);
+  const r = transpile("scroll.wave_start(PLANE_B, AXIS_HORIZONTAL, 4, 48, 1, 0, 223)\nscroll.wave_stop(PLANE_B)");
+  assert.deepStrictEqual(r.diagnostics, []);
+  assert.deepStrictEqual(r.requires, ["TBCE_NEEDS_LINE_WAVE"]);
+  assert.ok(r.lines.includes("TBCE_LineWaveStart(BG_B, 0, 4, 48, 1, 0, 223);"));
+  assert.ok(r.lines.includes("TBCE_LineWaveStop(BG_B);"));
+  fails("palette.cycle_start(0, 0, 2)", /argument/i);
+});
+
 test("transpile reports required engine modules", () => {
   assert.deepStrictEqual(transpile("camera.reset()\ncamera.stop_shake()").requires, ["TBCE_NEEDS_CAMERA"]);
   assert.deepStrictEqual(transpile("log(1)").requires, []);

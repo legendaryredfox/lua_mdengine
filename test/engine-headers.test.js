@@ -72,6 +72,15 @@ test("camera bindings fail loudly without TBCE_NEEDS_CAMERA", { skip }, () => {
   assert.match(r.stderr, /camera\.reset\(\) needs TBCE_NEEDS_CAMERA/);
 });
 
+test("palette cycle and scroll wave bindings compile against real headers", { skip }, () => {
+  const dir = setup("#define TBCE_NEEDS_PALETTE_CYCLE 1\n#define TBCE_NEEDS_LINE_WAVE 1");
+  const r = compileLua(
+    dir,
+    "palette.cycle_start(0, 0, 2, 4, 3, CYCLE_FORWARD)\npalette.cycle_stop(0)\nscroll.wave_start(PLANE_A, AXIS_VERTICAL, 4, 32, -1, 0, 223)\nscroll.wave_stop(PLANE_A)"
+  );
+  assert.strictEqual(r.status, 0, r.stderr);
+});
+
 test("math bindings compile against real headers", { skip }, () => {
   const dir = setup("#define TBCE_VARCOUNT 2");
   const r = compileLua(dir, "local a = math.abs(-3)\nlocal b = math.min(a, 2)\nlocal c = math.max(a, b)\nv1 = math.clamp(c, 0, 9)");

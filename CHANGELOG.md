@@ -15,7 +15,8 @@
 ### Engine bindings
 
 - `math.*` (abs, min, max, clamp, floor, ceil, random, sin100, cos100, atan2_deg), `actor.*`, `camera.*`, `scene.*`, `input.*`, `log`. See `docs/LUA-API.md`.
-- Engine modules (camera, physics) are enabled automatically.
+- Engine modules (camera, physics, palette cycle, line wave) are enabled automatically.
+- Engine 1.1.0+ effects: `palette.cycle_start/cycle_stop` (constants `CYCLE_FORWARD/BACKWARD/PINGPONG`), `scroll.wave_start/wave_stop` (constants `PLANE_A/B`, `AXIS_HORIZONTAL/VERTICAL`). C Script detects `TBCE_PaletteCycle*` and `TBCE_LineWave*` too.
 
 ### C Script
 
@@ -31,4 +32,4 @@
 - No strings, tables, closures that escape, coroutines, `goto`, varargs.
 - Arguments of `wait`, `actor.move_to`, `scene.change_at` must be literals: the engine's optimizer caches variables behind our back (see `docs/ROADMAP.md`).
 - `log()` output cannot be captured in the test emulator.
-- Tested against MD Engine 1.0.9 only.
+- Tested against MD Engine 1.1.1 only (1.0.9 before 2026-11-16).

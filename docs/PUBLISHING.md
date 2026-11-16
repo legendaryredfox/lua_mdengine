@@ -16,7 +16,7 @@ Unzip it into a project's `plugins/lua/` folder.
 
 Before a release:
 
-- `plugin/plugin.json` `version` (now 0.1.0) and `plugin/engine/engine.json` `version` (the engine version it was tested with, now 1.0.9).
+- `plugin/plugin.json` `version` (now 0.1.0) and `plugin/engine/engine.json` `version` (the engine version it was tested with, now 1.1.1).
 - `npm test` and, with Steam running, the opt-in emulator tests (`test/emulator.test.js`).
 - The bundles `plugin/events/*.js` are generated and committed: run `npm run build`.
 - Licenses: this project is MIT (plugin.json). luaparse is MIT and is bundled into the two Lua events. Genesis Plus GX (used only by the emulator tests) is non commercial and must not be shipped or vendored.

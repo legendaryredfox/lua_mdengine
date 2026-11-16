@@ -8,6 +8,8 @@ const call = (c, params, returns = "void", requires) => ({ c, params, returns, r
 
 const CAM = "TBCE_NEEDS_CAMERA";
 const PHYS = "TBCE_NEEDS_PHYSICS";
+const CYCLE = "TBCE_NEEDS_PALETTE_CYCLE";
+const WAVE = "TBCE_NEEDS_LINE_WAVE";
 
 // Constants usable as plain names in Lua (all ints).
 const constants = {
@@ -29,6 +31,15 @@ const constants = {
   BTN_Y: "BUTTON_Y",
   BTN_Z: "BUTTON_Z",
   BTN_MODE: "BUTTON_MODE",
+  // Palette cycle direction (TBCE_PaletteCycle.h), engine 1.1.0+.
+  CYCLE_FORWARD: "TBCE_PALETTE_CYCLE_FORWARD",
+  CYCLE_BACKWARD: "TBCE_PALETTE_CYCLE_BACKWARD",
+  CYCLE_PINGPONG: "TBCE_PALETTE_CYCLE_PINGPONG",
+  // Planes (SGDK VDPPlane) for scroll.wave_*; AXIS_* pick what the wave offsets.
+  PLANE_A: "BG_A",
+  PLANE_B: "BG_B",
+  AXIS_HORIZONTAL: "0",
+  AXIS_VERTICAL: "1",
 };
 
 const bindings = {
@@ -101,6 +112,20 @@ const bindings = {
   // Starts a shake that runs until stopped; no timed variant (needs suspension).
   "camera.shake": call("TBCE_CameraShake", ["bool", "bool", "int"], "void", CAM),
   "camera.stop_shake": call("TBCE_CameraStopShake", [], "void", CAM),
+
+  // Palette cycling (engine 1.1.0+, modules/TBCE_PaletteCycle.h; C shape seen in
+  // a real export of the stock Palette Cycle events). channel: independent
+  // cycles (TBCE_MAX_PALETTE_CYCLES, default 1: only channel 0). slot: palette
+  // 0..3. first/last: colors 0..15 to rotate. frames: delay per step.
+  // Starting a running channel replaces it.
+  "palette.cycle_start": call("TBCE_PaletteCycleStart", ["int", "int", "int", "int", "int", "int"], "void", CYCLE),
+  "palette.cycle_stop": call("TBCE_PaletteCycleStop", ["int"], "void", CYCLE),
+
+  // Scroll line wave (engine 1.1.0+, SGDK vdp_wave.h through the HAL macros
+  // TBCE_LineWaveStart/Stop). One wave per plane; a new one replaces the old.
+  // scroll.wave_start(plane, axis, amplitude, wavelength, speed, first, last).
+  "scroll.wave_start": call("TBCE_LineWaveStart", ["int", "int", "int", "int", "int", "int", "int"], "void", WAVE),
+  "scroll.wave_stop": call("TBCE_LineWaveStop", ["int"], "void", WAVE),
 };
 
 // scene.change(s1) / scene.change_at(s1, x, y, DIR_LEFT) / scene.restart():

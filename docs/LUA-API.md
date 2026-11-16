@@ -72,6 +72,20 @@ Types: `int` is a 16 bit signed integer, `fix` is 8.8 fixed point (`1.5`), `bool
 | `camera.scroll_to(int, int, int)` | engine helper call |  |
 | `camera.shake_for(int, int, bool, bool)` | engine helper call |  |
 
+## palette
+
+| Lua | C | Needs |
+|-----|---|-------|
+| `palette.cycle_start(int, int, int, int, int, int)` | `TBCE_PaletteCycleStart` | `TBCE_NEEDS_PALETTE_CYCLE` (enabled automatically) |
+| `palette.cycle_stop(int)` | `TBCE_PaletteCycleStop` | `TBCE_NEEDS_PALETTE_CYCLE` (enabled automatically) |
+
+## scroll
+
+| Lua | C | Needs |
+|-----|---|-------|
+| `scroll.wave_start(int, int, int, int, int, int, int)` | `TBCE_LineWaveStart` | `TBCE_NEEDS_LINE_WAVE` (enabled automatically) |
+| `scroll.wave_stop(int)` | `TBCE_LineWaveStop` | `TBCE_NEEDS_LINE_WAVE` (enabled automatically) |
+
 ## scene
 
 | Lua | C | Needs |
@@ -82,7 +96,7 @@ Types: `int` is a 16 bit signed integer, `fix` is 8.8 fixed point (`1.5`), `bool
 
 ## Constants
 
-`DIR_NONE`, `DIR_UP`, `DIR_DOWN`, `DIR_LEFT`, `DIR_RIGHT`, `BTN_UP`, `BTN_DOWN`, `BTN_LEFT`, `BTN_RIGHT`, `BTN_A`, `BTN_B`, `BTN_C`, `BTN_START`, `BTN_X`, `BTN_Y`, `BTN_Z`, `BTN_MODE`
+`DIR_NONE`, `DIR_UP`, `DIR_DOWN`, `DIR_LEFT`, `DIR_RIGHT`, `BTN_UP`, `BTN_DOWN`, `BTN_LEFT`, `BTN_RIGHT`, `BTN_A`, `BTN_B`, `BTN_C`, `BTN_START`, `BTN_X`, `BTN_Y`, `BTN_Z`, `BTN_MODE`, `CYCLE_FORWARD`, `CYCLE_BACKWARD`, `CYCLE_PINGPONG`, `PLANE_A`, `PLANE_B`, `AXIS_HORIZONTAL`, `AXIS_VERTICAL`
 
 ## Statements handled by the language
 
