@@ -17,7 +17,7 @@ const fails = (lua, re) => {
 test("local and arithmetic", () => {
   assert.deepStrictEqual(ok("local a = 1\nlocal b = a + 2"), [
     "s16 a_1 = 1;",
-    "s16 b_2 = (s16)(a_1 + 2);",
+    "s16 b_2 = (s16)((s32)a_1 + 2);",
   ]);
 });
 
@@ -26,10 +26,10 @@ test("if / elseif / else", () => {
     ok("local x = 3\nif x < 1 then x = 1 elseif x > 5 then x = 5 else x = 0 end"),
     [
       "s16 x_1 = 3;",
-      "if ((x_1 < 1)) {",
+      "if (x_1 < 1) {",
       "  x_1 = 1;",
       "}",
-      "else if ((x_1 > 5)) {",
+      "else if (x_1 > 5) {",
       "  x_1 = 5;",
       "}",
       "else {",
@@ -43,7 +43,7 @@ test("while with break", () => {
   assert.deepStrictEqual(ok("local i = 0\nwhile true do i = i + 1 if i == 3 then break end end").slice(0, 3), [
     "s16 i_1 = 0;",
     "while (1) {",
-    "  i_1 = (s16)(i_1 + 1);",
+    "  i_1 = (s16)((s32)i_1 + 1);",
   ]);
 });
 
@@ -63,7 +63,7 @@ test("negative step", () => {
 test("shadowing in same scope gets unique C names", () => {
   assert.deepStrictEqual(ok("local x = 1\nlocal x = x + 1"), [
     "s16 x_1 = 1;",
-    "s16 x_2 = (s16)(x_1 + 1);",
+    "s16 x_2 = (s16)((s32)x_1 + 1);",
   ]);
 });
 
@@ -119,8 +119,8 @@ test("engine variables by name", () => {
   const r = transpile("v1 = v2 + 2\nif v1 > 5 then v2 = 0 end", { globals });
   assert.deepStrictEqual(r.diagnostics, []);
   assert.deepStrictEqual(r.lines, [
-    "TBCE_Variables[4] = (s16)(TBCE_Variables[0] + 2);",
-    "if ((TBCE_Variables[4] > 5)) {",
+    "TBCE_Variables[4] = (s16)((s32)TBCE_Variables[0] + 2);",
+    "if (TBCE_Variables[4] > 5) {",
     "  TBCE_Variables[0] = 0;",
     "}",
   ]);
@@ -150,8 +150,8 @@ test("repeat until sees body locals", () => {
     "s16 n_1 = 0;",
     "do {",
     "  s16 k_2 = n_1;",
-    "  n_1 = (s16)(n_1 + 1);",
-    "  if ((k_2 > 2)) break;",
+    "  n_1 = (s16)((s32)n_1 + 1);",
+    "  if (k_2 > 2) break;",
     "} while (1);",
   ]);
   fails("repeat local k = 1 until k", /condition must be boolean/);
@@ -177,7 +177,7 @@ test("local functions", () => {
     "s16 _t1;",
     "{",
     "  s16 x_2 = 2;",
-    "  _t1 = (s16)(x_2 + 1);",
+    "  _t1 = (s16)((s32)x_2 + 1);",
     "}",
     "s16 y_3 = _t1;",
   ]);
@@ -203,13 +203,13 @@ test("function errors", () => {
 test("fixed point", () => {
   assert.deepStrictEqual(ok("local f = 1.5\nlocal g = f * 2.5 + 1\nf = 3\nlocal h = -0.5"), [
     "s16 f_1 = 384;",
-    "s16 g_2 = (s16)((s16)(((s32)f_1 * 640) >> 8) + 256);",
+    "s16 g_2 = (s16)((s32)(s16)(((s32)f_1 * 640) >> 8) + 256);",
     "f_1 = 768;",
     "s16 h_3 = -128;",
   ]);
   assert.deepStrictEqual(ok("local a = 7\nlocal q = a / 2"), [
     "s16 a_1 = 7;",
-    "s16 q_2 = (s16)(((s32)a_1 << 8) / 2);",
+    "s16 q_2 = (s16)((s32)a_1 * 256 / 2);",
   ]);
   fails("local f = 1.5\nlocal i = f // 2", /needs integers/);
 
@@ -278,12 +278,12 @@ test("wait becomes a marker line and locals become static", () => {
     "s16 _t1;",
     "{",
     "  s16 x_2 = 1;",
-    "  _t1 = (s16)(x_2 + 1);",
+    "  _t1 = (s16)((s32)x_2 + 1);",
     "}",
     "static s16 n_3;",
     "n_3 = _t1;",
     "//@wait 10",
-    "n_3 = (s16)(n_3 + 1);",
+    "n_3 = (s16)((s32)n_3 + 1);",
     "//@wait 2",
   ]);
 });
@@ -296,8 +296,8 @@ test("wait inside loops and ifs", () => {
     "static s16 t_1;",
     "t_1 = 0;",
     "while (1) {",
-    "  t_1 = (s16)(t_1 + 1);",
-    "  if ((t_1 > 2)) {",
+    "  t_1 = (s16)((s32)t_1 + 1);",
+    "  if (t_1 > 2) {",
     "    //@wait 5",
     "  }",
     "}",
@@ -402,7 +402,7 @@ test("input bindings", () => {
       '  TBCE_LogParam("%d", 1);',
       "}",
       "bool j_1 = TBCE_InputJustPressed((2) - 1, (s16)(BUTTON_A | BUTTON_B));",
-      "if ((TBCE_InputJustReleased((1) - 1, BUTTON_START) && j_1)) {",
+      "if (TBCE_InputJustReleased((1) - 1, BUTTON_START) && j_1) {",
       '  TBCE_LogParam("%d", 2);',
       "}",
     ]
@@ -446,8 +446,8 @@ test("actor.move_to is a blocking call marker", () => {
 test("nested unary minus does not become a decrement", () => {
   assert.deepStrictEqual(ok("local a = 3\nlocal b = -(-a)\nlocal c = -(-3)"), [
     "s16 a_1 = 3;",
-    "s16 b_2 = (-((-(a_1))));",
-    "s16 c_3 = (-(-3));",
+    "s16 b_2 = (s16)(-(s32)(s16)(-(s32)a_1));",
+    "s16 c_3 = (s16)(-(s32)-3);",
   ]);
 });
 
@@ -517,7 +517,7 @@ test("early return jumps to the end of the expanded body", () => {
     "s16 _t1;",
     "{",
     "  s16 x_2 = 3;",
-    "  if ((x_2 > 1)) {",
+    "  if (x_2 > 1) {",
     "    _t1 = 5;",
     "    goto f_end_1;",
     "  }",
@@ -533,10 +533,64 @@ test("labelPrefix keeps labels of several events apart", () => {
   assert.ok(transpile(lua, { labelPrefix: "s2_" }).lines.includes("f_end_s2_1:;"));
 });
 
-test("a recursive function stays nested and refuses non GCC compilers", () => {
-  const c = ok("local function f(x) if x < 1 then return 0 end return f(x - 1) end\nlog(f(3))").join("\n");
-  assert.match(c, /defined\(__clang__\)\n#error "Lua function 'f' calls itself/);
-  assert.match(c, /s16 f_1\(s16 x_2\) \{/);
+test("a recursive function expands to a loop with its own stack, standard C", () => {
+  assert.deepStrictEqual(ok("local function f(x) if x < 1 then return 0 end return f(x - 1) end\nlog(f(3))"), [
+    "s16 _t1;",
+    "{",
+    "  s16 stack1[32][2];",
+    "  s16 sp1 = 0;",
+    "  s16 ret1 = 0;",
+    "  s16 x_2 = 0, _t2 = 0;",
+    "  x_2 = 3;",
+    "  f_1_start:;",
+    "  if (x_2 < 1) {",
+    "    ret1 = 0;",
+    "    goto f_1_end;",
+    "  }",
+    "  if (sp1 < 32) {",
+    "    stack1[sp1][0] = 1;",
+    "    stack1[sp1][1] = x_2;",
+    "    sp1++;",
+    "    x_2 = (s16)((s32)x_2 - 1);",
+    "    goto f_1_start;",
+    "  f_1_back1:;",
+    "    x_2 = stack1[sp1][1];",
+    "  } else ret1 = 0;",
+    "  _t2 = ret1;",
+    "  ret1 = _t2;",
+    "  f_1_end:;",
+    "  if (sp1 > 0) {",
+    "    sp1--;",
+    "    goto f_1_back1;",
+    "  }",
+    "  _t1 = ret1;",
+    "}",
+    'TBCE_LogParam("%d", _t1);',
+  ]);
+});
+
+test("a recursive call saves locals of every block and loop counters", () => {
+  const c = ok(`local function f(n)
+  if n < 0 then return 0 end
+  local s = 0
+  for i = 1, 2 do
+    local k = i
+    if n > 0 then s = s + f(n - 1) + k end
+  end
+  return s
+end
+log(f(2))`).join("\n");
+  assert.match(c, /s32 i\d+ = 0, lim\d+ = 0;/);
+  assert.match(c, /stack\d+\[sp\d+\]\[\d\] = \(s16\)i\d+;/);
+  assert.match(c, /k_\d+ = stack\d+\[sp\d+\]\[\d\];/);
+  assert.ok(!c.includes("for (s32"));
+});
+
+test("a recursive function cannot be called from a recursive function inside it", () => {
+  fails(
+    "local function f(n)\n  if n < 1 then return 0 end\n  local function g(m) if m < 1 then return 0 end return g(m - 1) + f(0) end\n  return g(n)\nend\nlog(f(2))",
+    /'f' cannot be called from 'g'/
+  );
 });
 
 test("expanding local functions is bounded", () => {

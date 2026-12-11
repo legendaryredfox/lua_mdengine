@@ -2032,7 +2032,15 @@ var require_emitter = __commonJS({
       if (node.type === "MemberExpression") return mentions(node.base, name);
       return Object.keys(node).some((k) => k !== "loc" && k !== "range" && mentions(node[k], name));
     }
+    function returnsValue(node) {
+      if (Array.isArray(node)) return node.some(returnsValue);
+      if (!node || typeof node !== "object") return false;
+      if (node.type === "FunctionDeclaration" || node.type === "FunctionExpression") return false;
+      if (node.type === "ReturnStatement") return node.arguments.length > 0;
+      return Object.keys(node).some((k) => k !== "loc" && k !== "range" && returnsValue(node[k]));
+    }
     var MAX_INLINE = 500;
+    var MAX_DEPTH = 32;
     var SCALAR = /* @__PURE__ */ new Set(["int", "bool", "fix"]);
     var isFloatRaw = (raw) => /[.eE]/.test(raw.replace(/^0[xX]/, ""));
     var ARITH = { "+": "+", "-": "-", "*": "*" };
@@ -2063,6 +2071,7 @@ var require_emitter = __commonJS({
         this.temps = [];
         this.tempUid = 0;
         this.inlined = 0;
+        this.machine = null;
       }
       tag() {
         return `${this.prefix}${++this.uid}`;
@@ -2110,6 +2119,14 @@ var require_emitter = __commonJS({
         const cname = `${name}_${this.tag()}`;
         this.scopes[this.scopes.length - 1].set(name, { cname, type });
         return cname;
+      }
+      // C local `cname` set to `code`. Inside a recursive function it is declared
+      // at the top of the expansion instead, so that a call can save and restore
+      // it from anywhere in the body.
+      define(ctype, cname, code) {
+        if (!this.machine) return this.out(`${ctype} ${cname} = ${code};`);
+        this.machine.decls.push({ ctype, cname });
+        this.out(`${cname} = ${code};`);
       }
       lookup(name) {
         for (let i = this.scopes.length - 1; i >= 0; i--) {
@@ -2231,7 +2248,7 @@ var require_emitter = __commonJS({
             this.out(`static ${CTYPE[type]} ${cname};`);
             this.out(`${cname} = ${code};`);
           } else {
-            this.out(`${CTYPE[type]} ${cname} = ${code};`);
+            this.define(CTYPE[type], cname, code);
           }
         });
       }
@@ -2285,9 +2302,10 @@ var require_emitter = __commonJS({
       }
       // local function f(a, b) ... end. Standard C has no nested functions and the
       // engine gives events no place for file scope code, so a call expands the
-      // body at the call site (inlineCall). Only a function that calls itself stays
-      // a GCC nested function. Parameters are ints. Return type comes from the first
-      // `return`; a function that returns a value must end with `return`.
+      // body at the call site (inlineCall). A function that calls itself expands
+      // to a loop with its own stack (recursiveBody). Parameters are ints. Return
+      // type comes from the first `return`; a function that returns a value must
+      // end with `return`.
       functionDeclaration(s) {
         if (!s.isLocal || !s.identifier || s.identifier.type !== "Identifier") {
           return this.error(s, "only 'local function name(...)' is supported");
@@ -2297,14 +2315,24 @@ var require_emitter = __commonJS({
         }
         const name = s.identifier.name;
         const fn = { name, node: s, ret: void 0, done: false, arity: s.parameters.length };
-        if (mentions(s.body, name)) return this.nestedFunction(s, fn);
-        fn.inline = true;
-        fn.scopes = this.scopes.map((m) => new Map(m));
+        fn.recursive = mentions(s.body, name);
+        if (!returnsValue(s.body)) fn.ret = "void";
+        fn.scopes = this.scopes.map((m2) => new Map(m2));
+        if (fn.recursive) fn.scopes[fn.scopes.length - 1].set(name, { cname: name, fn });
         const saved = { lines: this.lines, uid: this.uid, temps: this.temps, tempUid: this.tempUid, inlined: this.inlined, waits: this.waits };
+        const m = this.machine;
+        const mark = m && { decls: m.decls.length, calls: m.calls.length, width: m.width };
         this.lines = [];
         this.temps = [];
-        this.inlineBody(fn, { fn, label: "", result: "_" }, s.parameters.map(() => "0"));
+        const zeros = s.parameters.map(() => "0");
+        if (fn.recursive) this.recursiveBody(fn, "", zeros);
+        else this.inlineBody(fn, { fn, label: "", result: "_" }, zeros);
         Object.assign(this, saved);
+        if (m) {
+          m.decls.length = mark.decls;
+          m.calls.length = mark.calls;
+          m.width = mark.width;
+        }
         this.checkReturns(s, fn);
         fn.done = true;
         this.scopes[this.scopes.length - 1].set(name, { cname: name, fn });
@@ -2315,33 +2343,11 @@ var require_emitter = __commonJS({
           this.error(s, `function '${fn.name}' returns a value, so its last statement must be a return`);
         }
       }
-      nestedFunction(s, fn) {
-        fn.cname = `${fn.name}_${this.tag()}`;
-        this.scopes[this.scopes.length - 1].set(fn.name, { cname: fn.cname, fn });
-        const outer = { lines: this.lines, depth: this.depth, temps: this.temps };
-        this.lines = [];
-        this.temps = [];
-        this.depth = outer.depth + 1;
-        this.scopes.push(/* @__PURE__ */ new Map());
-        this.fns.push({ fn });
-        const cparams = s.parameters.map((p) => this.declare(p, p.name, "int"));
-        this.statements(s.body);
-        this.checkReturns(s, fn);
-        this.fns.pop();
-        this.scopes.pop();
-        fn.done = true;
-        const body = [...this.tempDecl(), ...this.lines];
-        this.temps = outer.temps;
-        this.lines = outer.lines;
-        this.depth = outer.depth;
-        const ret = CTYPE[fn.ret] || "void";
-        const params = cparams.length ? cparams.map((c) => `s16 ${c}`).join(", ") : "void";
-        this.out("#if !defined(__GNUC__) || defined(__clang__)");
-        this.out(`#error "Lua function '${fn.name}' calls itself, which needs GCC"`);
-        this.out("#endif");
-        this.out(`${ret} ${fn.cname}(${params}) {`);
-        this.lines.push(...body);
-        this.out("}");
+      // Parameters the body never reads: `(void)p;` keeps -Wunused quiet.
+      unusedParams(fn, cparams) {
+        fn.node.parameters.forEach((p, i) => {
+          if (!mentions(fn.node.body, p.name)) this.out(`(void)${cparams[i]};`);
+        });
       }
       // Emit fn's body as a block. site: { fn, label, result, discard, jumped }.
       inlineBody(fn, site, args) {
@@ -2352,13 +2358,129 @@ var require_emitter = __commonJS({
         this.fns.push(site);
         this.out("{");
         this.depth++;
-        s.parameters.forEach((p, i) => this.out(`s16 ${this.declare(p, p.name, "int")} = ${args[i]};`));
+        const cparams = s.parameters.map((p, i) => {
+          const c = this.declare(p, p.name, "int");
+          this.define("s16", c, args[i]);
+          return c;
+        });
+        this.unusedParams(fn, cparams);
         this.statements(s.body);
         this.depth--;
         this.out("}");
         this.fns.pop();
         this.scopes = scopes;
         if (site.jumped) this.out(`${site.label}:;`);
+      }
+      // A recursive function, expanded at a call from outside it, as a loop in
+      // standard C. A call from inside the body saves every local of the body (all
+      // declared at the top, see define) and a return point on an array stack,
+      // sets the parameters and jumps back to the start; a return jumps to the end,
+      // which pops a frame and jumps back to its return point, or leaves when the
+      // stack is empty. result: temporary that receives the value, or "".
+      recursiveBody(fn, result, args) {
+        const s = fn.node;
+        const n = this.tag();
+        const stem = `${fn.name}_${this.labelPrefix}${n}`;
+        const m = {
+          fn,
+          machine: true,
+          decls: [],
+          temps: [],
+          calls: [],
+          width: 1,
+          sp: `sp${n}`,
+          stack: `stack${n}`,
+          ret: `ret${n}`,
+          start: `${stem}_start`,
+          end: `${stem}_end`,
+          stem,
+          last: s.body[s.body.length - 1]
+        };
+        const outer = { scopes: this.scopes, machine: this.machine, temps: this.temps, lines: this.lines, depth: this.depth };
+        this.scopes = [...fn.scopes, /* @__PURE__ */ new Map()];
+        this.machine = m;
+        this.temps = m.temps;
+        this.lines = [];
+        this.depth = outer.depth + 1;
+        this.fns.push(m);
+        m.params = s.parameters.map((p) => this.declare(p, p.name, "int"));
+        m.decls.push(...m.params.map((cname) => ({ ctype: "s16", cname })));
+        this.statements(s.body);
+        this.fns.pop();
+        const body = this.lines;
+        Object.assign(this, outer);
+        const recurses = m.calls.length > 0;
+        const value = fn.ret && fn.ret !== "void";
+        this.out("{");
+        this.depth++;
+        if (recurses) {
+          this.out(`s16 ${m.stack}[${MAX_DEPTH}][${m.width}];`);
+          this.out(`s16 ${m.sp} = 0;`);
+        }
+        if (value) this.out(`${CTYPE[fn.ret]} ${m.ret} = 0;`);
+        const byType = /* @__PURE__ */ new Map();
+        for (const d of m.decls) byType.set(d.ctype, [...byType.get(d.ctype) || [], d.cname]);
+        if (m.temps.length) byType.set("s16", [...byType.get("s16") || [], ...m.temps]);
+        for (const [ctype, names] of byType) this.out(`${ctype} ${names.map((c) => `${c} = 0`).join(", ")};`);
+        m.params.forEach((c, i) => this.out(`${c} = ${args[i]};`));
+        this.unusedParams(fn, m.params);
+        if (recurses) this.out(`${m.start}:;`);
+        this.lines.push(...body);
+        if (m.jumped) this.out(`${m.end}:;`);
+        if (recurses) {
+          this.out(`if (${m.sp} > 0) {`);
+          this.out(`  ${m.sp}--;`);
+          if (m.calls.length === 1) {
+            this.out(`  goto ${m.calls[0]};`);
+          } else {
+            this.out(`  switch (${m.stack}[${m.sp}][0]) {`);
+            m.calls.forEach((label, i) => this.out(`    case ${i + 1}: goto ${label};`));
+            this.out("  }");
+          }
+          this.out("}");
+        }
+        if (result) this.out(`${result} = ${m.ret};`);
+        else if (value) this.out(`(void)${m.ret};`);
+        this.depth--;
+        this.out("}");
+      }
+      // Call of fn from inside its own body (m: its expansion). Arguments are
+      // already evaluated; the result is a temporary (or nothing).
+      recursiveCall(m, args, discard) {
+        const fn = m.fn;
+        const vals = args.length > 1 ? args.map((a) => {
+          if (/^-?\d+$/.test(a)) return a;
+          const t2 = this.temp();
+          this.out(`${t2} = ${a};`);
+          return t2;
+        }) : args;
+        const label = `${m.stem}_back${m.calls.length + 1}`;
+        m.calls.push(label);
+        const saved = [...m.decls, ...m.temps.map((cname) => ({ ctype: "s16", cname }))];
+        m.width = Math.max(m.width, saved.length + 1);
+        const slot = (i) => `${m.stack}[${m.sp}][${i}]`;
+        this.out(`if (${m.sp} < ${MAX_DEPTH}) {`);
+        this.depth++;
+        this.out(`${slot(0)} = ${m.calls.length};`);
+        saved.forEach((d, i) => this.out(`${slot(i + 1)} = ${d.ctype === "s16" ? "" : "(s16)"}${d.cname};`));
+        this.out(`${m.sp}++;`);
+        m.params.forEach((c, i) => this.out(`${c} = ${vals[i]};`));
+        this.out(`goto ${m.start};`);
+        this.depth--;
+        this.out(`${label}:;`);
+        this.depth++;
+        saved.forEach((d, i) => this.out(`${d.cname} = ${slot(i + 1)};`));
+        this.depth--;
+        const type = fn.ret || "void";
+        if (type === "void") {
+          this.out("}");
+          return { code: "", type, name: fn.name };
+        }
+        this.out(`} else ${m.ret} = 0;`);
+        if (discard) return { code: "", type, name: fn.name };
+        const t = this.temp();
+        this.out(`${t} = ${m.ret};`);
+        return { code: t, type, name: fn.name };
       }
       // Expand a call before the statement being built; its value is a temporary.
       inlineCall(e, fn, args, discard) {
@@ -2368,9 +2490,13 @@ var require_emitter = __commonJS({
           return null;
         }
         const result = type === "void" || discard ? "" : this.temp();
-        const site = { fn, discard, result, label: `${fn.name}_end_${this.labelPrefix}${this.tag()}`, inline: true };
         const reported = this.diagnostics.length;
-        this.inlineBody(fn, site, args);
+        if (fn.recursive) {
+          this.recursiveBody(fn, result, args);
+        } else {
+          const site = { fn, discard, result, label: `${fn.name}_end_${this.labelPrefix}${this.tag()}`, inline: true };
+          this.inlineBody(fn, site, args);
+        }
         this.diagnostics.length = reported;
         return { code: result, type, name: fn.name };
       }
@@ -2395,7 +2521,14 @@ var require_emitter = __commonJS({
         else if (fn.ret !== type) {
           return this.error(s, `function '${fn.name}' returns ${fn.ret} elsewhere, ${type} here`);
         }
-        if (!fn.inline) return this.out(`return${code};`);
+        if (site.machine) {
+          if (code) this.out(`${site.ret} =${code};`);
+          if (s !== site.last) {
+            site.jumped = true;
+            this.out(`goto ${site.end};`);
+          }
+          return;
+        }
         if (code && !site.discard) this.out(`${site.result} =${code};`);
         else if (!/^( -?\w+)?$/.test(code)) this.out(`(void)(${code.trim()});`);
         if (s !== site.last) {
@@ -2424,7 +2557,7 @@ var require_emitter = __commonJS({
           );
           return null;
         }
-        return code;
+        return unwrap(code);
       }
       ifStatement(s) {
         let nested = 0;
@@ -2502,6 +2635,9 @@ var require_emitter = __commonJS({
           this.out(`static s32 i${n}; static s32 lim${n};`);
           this.out(`i${n} = ${start.code}; lim${n} = ${limit.code};`);
           this.out(`for (; i${n} ${cmp} lim${n}; i${n} += ${step}) {`);
+        } else if (this.machine) {
+          this.machine.decls.push({ ctype: "s32", cname: `i${n}` }, { ctype: "s32", cname: `lim${n}` });
+          this.out(`for (i${n} = ${start.code}, lim${n} = ${limit.code}; i${n} ${cmp} lim${n}; i${n} += ${step}) {`);
         } else {
           this.out(
             `for (s32 i${n} = ${start.code}, lim${n} = ${limit.code}; i${n} ${cmp} lim${n}; i${n} += ${step}) {`
@@ -2514,7 +2650,7 @@ var require_emitter = __commonJS({
           this.out(`static s16 ${cname};`);
           this.out(`${cname} = (s16)i${n};`);
         } else {
-          this.out(`s16 ${cname} = (s16)i${n};`);
+          this.define("s16", cname, `(s16)i${n}`);
         }
         this.statements(s.body);
         this.scopes.pop();
@@ -2641,8 +2777,8 @@ var require_emitter = __commonJS({
         if (!a.type) return a;
         switch (e.operator) {
           case "-":
-            if (a.type === "fix") return { code: `(-(${a.code}))`, type: "fix" };
-            return this.need(e.argument, a, "int") ? { code: `(-(${a.code}))`, type: "int" } : bad();
+            if (a.type === "fix") return { code: `(s16)(-(s32)${a.code})`, type: "fix" };
+            return this.need(e.argument, a, "int") ? { code: `(s16)(-(s32)${a.code})`, type: "int" } : bad();
           case "~":
             return this.need(e.argument, a, "int") ? { code: `(s16)(~${a.code})`, type: "int" } : bad();
           case "not":
@@ -2668,7 +2804,7 @@ var require_emitter = __commonJS({
           const raw = Number(r.code) * (1 << FIX_SHIFT);
           if (raw >= FIX_MIN && raw <= FIX_MAX) return { code: String(raw), type: "fix" };
         }
-        return { code: `(s16)(${r.code} << ${FIX_SHIFT})`, type: "fix" };
+        return { code: `(s16)((s32)${r.code} * ${1 << FIX_SHIFT})`, type: "fix" };
       }
       // Value r stored into a slot of type `type`: ints widen to fix, nothing else.
       coerce(r, type) {
@@ -2695,7 +2831,7 @@ var require_emitter = __commonJS({
         }
         if (ARITH[op]) {
           if (!this.need(e.left, l, "int") || !this.need(e.right, r, "int")) return bad();
-          return { code: `(s16)(${l.code} ${ARITH[op]} ${r.code})`, type: "int" };
+          return { code: `(s16)((s32)${l.code} ${ARITH[op]} ${r.code})`, type: "int" };
         }
         if (BITWISE[op] || op === "//" || op === "%") {
           for (const [n, v] of [[e.left, l], [e.right, r]]) {
@@ -2707,7 +2843,7 @@ var require_emitter = __commonJS({
         }
         if (BITWISE[op]) {
           if (!this.need(e.left, l, "int") || !this.need(e.right, r, "int")) return bad();
-          return { code: `(s16)(${l.code} ${BITWISE[op]} ${r.code})`, type: "int" };
+          return { code: this.bitwise(op, l.code, r.code), type: "int" };
         }
         if (op === "//" || op === "%") {
           if (!this.need(e.left, l, "int") || !this.need(e.right, r, "int")) return bad();
@@ -2747,15 +2883,15 @@ var require_emitter = __commonJS({
         if (op === "+" || op === "-") {
           const a = this.toFix(l);
           const b = this.toFix(r);
-          return { code: `(s16)(${a.code} ${op} ${b.code})`, type: "fix" };
+          return { code: `(s16)((s32)${a.code} ${op} ${b.code})`, type: "fix" };
         }
         if (op === "*") {
           if (lf && rf) return { code: `(s16)(((s32)${l.code} * ${r.code}) >> ${FIX_SHIFT})`, type: "fix" };
-          return { code: `(s16)(${l.code} * ${r.code})`, type: "fix" };
+          return { code: `(s16)((s32)${l.code} * ${r.code})`, type: "fix" };
         }
-        if (lf && !rf) return { code: `(s16)(${l.code} / ${r.code})`, type: "fix" };
-        const shift = !lf && rf ? 2 * FIX_SHIFT : FIX_SHIFT;
-        return { code: `(s16)(((s32)${l.code} << ${shift}) / ${r.code})`, type: "fix" };
+        if (lf && !rf) return { code: `(s16)((s32)${l.code} / ${r.code})`, type: "fix" };
+        const scale = !lf && rf ? 1 << 2 * FIX_SHIFT : 1 << FIX_SHIFT;
+        return { code: `(s16)((s32)${l.code} * ${scale} / ${r.code})`, type: "fix" };
       }
       logical(e) {
         const l = this.expr(e.left);
@@ -2781,9 +2917,18 @@ var require_emitter = __commonJS({
         const y = this.temp();
         const differ = `(${x} < 0) != (${y} < 0)`;
         if (op === "//") {
-          return `(${x} = ${a}, ${y} = ${b}, (s16)(${x} / ${y} - (${x} % ${y} != 0 && ${differ})))`;
+          return `(${x} = ${a}, ${y} = ${b}, (s16)((s32)${x} / ${y} - ((s32)${x} % ${y} != 0 && ${differ})))`;
         }
-        return `(${x} = ${a}, ${y} = ${b}, ${x} %= ${y}, (s16)(${x} != 0 && ${differ} ? ${x} + ${y} : ${x}))`;
+        return `(${x} = ${a}, ${y} = ${b}, ${x} = (s16)((s32)${x} % ${y}), (s16)(${x} != 0 && ${differ} ? ${x} + ${y} : ${x}))`;
+      }
+      // & | ~ need no care. Shifts run on unsigned 32 bit values: shifting a
+      // negative value left is undefined in C, and so is a count of 16 or more
+      // where int has 16 bits. Only the low 16 bits are kept, which match Lua's
+      // 64 bit shifts for counts below 32 (>> is logical in Lua, and the bits
+      // above the sign extension are ones either way).
+      bitwise(op, a, b) {
+        if (op === "<<" || op === ">>") return `(s16)((unsigned long)(s32)${a} ${op} ${b})`;
+        return `(s16)(${a} ${BITWISE[op]} ${b})`;
       }
       need(node, r, type) {
         if (r.type === type) return true;
@@ -2810,8 +2955,15 @@ var require_emitter = __commonJS({
           return r.type ? r.code : null;
         });
         if (args.some((a) => a === null)) return null;
-        if (fn.inline) return this.inlineCall(e, fn, args, discard);
-        return { code: `${fn.cname}(${args.join(", ")})`, type: fn.ret || "void", name: fn.name };
+        if (fn.recursive) {
+          const m = this.fns.slice().reverse().find((f) => f.machine);
+          if (m && m.fn === fn) return this.recursiveCall(m, args, discard);
+          if (this.fns.some((f) => f.machine && f.fn === fn)) {
+            this.error(e, `'${fn.name}' cannot be called from '${m.fn.name}', a recursive function declared inside it`);
+            return null;
+          }
+        }
+        return this.inlineCall(e, fn, args, discard);
       }
       qualifiedName(base) {
         if (base.type === "Identifier") return base.name;
@@ -2881,6 +3033,16 @@ var require_emitter = __commonJS({
         return { code, type, requires: binding.requires, name };
       }
     };
+    function unwrap(code) {
+      if (!code || code[0] !== "(" || code[code.length - 1] !== ")") return code;
+      let depth = 0;
+      for (let i = 0; i < code.length - 1; i++) {
+        if (code[i] === "(") depth++;
+        else if (code[i] === ")") depth--;
+        if (depth === 0) return code;
+      }
+      return code.slice(1, -1);
+    }
     function bad() {
       return { code: "0", type: null };
     }

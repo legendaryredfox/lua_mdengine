@@ -11,6 +11,9 @@ const { transpile } = require("../src/transpile");
 const have = (cmd) => spawnSync(cmd, ["--version"]).status !== null && !spawnSync(cmd, ["--version"]).error;
 const skip = !(have("lua5.4") && have("gcc")) && "needs lua5.4 and gcc";
 
+// clang with every warning an error, as stricter compilers may treat them.
+const CLANG_STRICT = ["-std=c99", "-pedantic-errors", "-Wall", "-Wextra", "-Werror"];
+
 // Lua prelude: log(n) prints n. C side: TBCE_LogParam prints "%d\n".
 const programs = {
   waits_in_flow: `
@@ -228,6 +231,78 @@ const programs = {
     log(x << 2)
     log(x >> 1)
     log(~x)`,
+  recursion: `
+    local function fact(n)
+      if n <= 1 then return 1 end
+      return n * fact(n - 1)
+    end
+    local function fib(n)
+      if n < 2 then return n end
+      return fib(n - 1) + fib(n - 2)
+    end
+    log(fact(7))
+    log(fib(12))
+    log(3 + fact(4) * 2)
+    for i = 0, 5 do log(fib(i)) end`,
+  recursion_blocks: `
+    local calls = 0
+    local function walk(depth, width)
+      calls = calls + 1
+      if depth == 0 then return width end
+      local total = 0
+      for i = 1, width do
+        local w = i
+        if i % 2 == 1 then
+          local inner = walk(depth - 1, w) * 2
+          total = total + inner
+        else
+          total = total + walk(depth - 1, width - w) - 1
+        end
+      end
+      return total
+    end
+    log(walk(3, 3))
+    log(calls)
+    local function even(n)
+      if n == 0 then return true end
+      return not even(n - 1)
+    end
+    if even(10) and not even(7) then log(1) end
+    local hits = 0
+    local function count(n)
+      if n > 0 then
+        hits = hits + n
+        count(n - 1)
+      end
+    end
+    count(6)
+    log(hits)`,
+  recursion_mixed: `
+    local function sq(x) return x * x end
+    local function sumsq(n)
+      if n == 0 then return 0 end
+      local function twice(v)
+        if v <= 0 then return 0 end
+        return 2 + twice(v - 1)
+      end
+      return sq(n) + sumsq(n - 1) + twice(1) - 2
+    end
+    local function pow(b, e)
+      if e == 0 then return 1 end
+      local half = pow(b, e // 2)
+      if e % 2 == 0 then return half * half end
+      return half * half * b
+    end
+    log(sumsq(6))
+    log(pow(3, 5))
+    log(pow(2, 10))
+    local a = 2
+    if a > 1 and sumsq(3) == 14 then log(14) end
+    log(-3 << 2)
+    local neg = -3
+    local f = neg + 0.5
+    log(math.floor(f))
+    log(math.floor(neg / 2))`,
   nested: `
     local total = 0
     for i = 1, 4 do
@@ -266,16 +341,23 @@ for (const [name, lua] of Object.entries(programs)) {
     const actual = spawnSync(exe, { encoding: "utf8" });
     assert.strictEqual(actual.stdout, expected.stdout);
 
-    // Other consoles do not build with GCC: the C must be standard C99, except
-    // for recursive functions, which refuse to build there.
+    // Other consoles do not build with GCC (the SNES engine uses LLVM-MOS):
+    // the C must be standard C99, free of clang warnings and of undefined
+    // behaviour, also where int has 16 bits (msp430 stands in for the 65816).
     if (have("clang")) {
-      const strict = spawnSync("clang", ["-std=c99", "-pedantic-errors", "-o", exe, cFile], { encoding: "utf8" });
-      if (r.lines.some((l) => l.includes("calls itself"))) {
-        assert.match(strict.stderr, /calls itself, which needs GCC/);
-      } else {
-        assert.strictEqual(strict.status, 0, strict.stderr);
-        assert.strictEqual(spawnSync(exe, { encoding: "utf8" }).stdout, expected.stdout);
-      }
+      const strict = spawnSync("clang", [...CLANG_STRICT, "-fsanitize=undefined", "-fno-sanitize-recover=all", "-o", exe, cFile], { encoding: "utf8" });
+      assert.strictEqual(strict.status, 0, strict.stderr);
+      const run = spawnSync(exe, { encoding: "utf8" });
+      assert.strictEqual(run.stderr, "");
+      assert.strictEqual(run.stdout, expected.stdout);
+      const int16 = spawnSync("clang", [...CLANG_STRICT, "--target=msp430", "-ffreestanding", "-fsyntax-only", "-include", "stdint.h", "-include", "stdbool.h", "-x", "c", "-"], {
+        input: `typedef int16_t s16;\ntypedef int32_t s32;\n#define TBCE_LogParam(f, v) ((void)(v))\n` +
+          `#define TBCE_Abs(VAL) (((VAL) < 0)?-(VAL):(VAL))\n#define TBCE_Min(A,B) (((A)<(B))?(A):(B))\n#define TBCE_Max(A,B) (((A)>(B))?(A):(B))\n` +
+          `#define TBCE_Clamp(VAL, MIN, MAX) TBCE_Min( MAX, TBCE_Max(MIN, VAL) )\n` +
+          `int main(void) {\n${r.lines.join("\n")}\nreturn 0;\n}\n`,
+        encoding: "utf8",
+      });
+      assert.strictEqual(int16.status, 0, int16.stderr);
     }
   });
 }
@@ -310,4 +392,24 @@ log(limit(-3, 5))`;
   const cc = spawnSync("gcc", ["-Wall", "-Werror", "-o", exe, cFile], { encoding: "utf8" });
   assert.strictEqual(cc.status, 0, cc.stderr);
   assert.strictEqual(spawnSync(exe, { encoding: "utf8" }).stdout, expected.stdout);
+});
+
+// Deeper than the stack of a recursive function: the call that does not fit
+// gives 0 instead of overflowing memory.
+test("differential: recursion deeper than the stack gives 0", { skip }, () => {
+  const r = transpile("local function d(n) if n == 0 then return 0 end return 1 + d(n - 1) end\nlog(d(100))\nlog(d(5))");
+  assert.deepStrictEqual(r.diagnostics, []);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "luamd-"));
+  const cFile = path.join(dir, "p.c");
+  fs.writeFileSync(
+    cFile,
+    `#include <stdio.h>\n#include <stdint.h>\n#include <stdbool.h>\ntypedef int16_t s16;\ntypedef int32_t s32;\n` +
+      `#define TBCE_LogParam(f, v) printf(f "\\n", (int)(v))\n` +
+      `int main(void) {\n${r.lines.join("\n")}\nreturn 0;\n}\n`
+  );
+  const exe = path.join(dir, "p");
+  const cc = spawnSync("gcc", ["-Wall", "-Werror", "-fsanitize=address,undefined", "-o", exe, cFile], { encoding: "utf8" });
+  assert.strictEqual(cc.status, 0, cc.stderr);
+  // The first call plus 32 saved frames: the 34th nested call gives 0.
+  assert.strictEqual(spawnSync(exe, { encoding: "utf8" }).stdout, "33\n5\n");
 });

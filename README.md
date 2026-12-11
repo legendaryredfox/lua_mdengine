@@ -35,7 +35,7 @@ numbers, never wrong C.
 - Types: `int` (16 bit, wraps), `fix` (8.8 fixed point: `1.5`, range ±127.99), `bool`. A local keeps the type of its first value.
 - Conditions must be real booleans (`if x ~= 0`), because Lua treats 0 as true.
 - `local`, assignment (also `a, b = b, a`), `if`/`elseif`/`else`, `while`, `repeat`, numeric `for`, `break`, `do ... end`.
-- `local function f(a, b) ... return x end`: int parameters, no function values. Each call expands the body in place. A function that calls itself works on the Mega Drive only (it needs GCC).
+- `local function f(a, b) ... return x end`: int parameters, no function values. Each call expands the body in place. A function that calls itself becomes a loop with its own stack of 32 calls; a call deeper than that is skipped and gives 0 (false).
 - `wait(60)` (frames, integer literal) or `wait_seconds(0.5)` in the "can wait" event, inside `if` and loops too. Locals become static in a script that waits, so instances of the same script share them.
 - Not supported: strings, tables, closures that escape, metatables, coroutines, `goto`, varargs, `^`, floats beyond fixed point.
 - `//` and `%` use Lua floor semantics. `+ - *` and bit operations wrap at 16 bits.
@@ -60,7 +60,7 @@ put the body in a plugin's `engine/src/plugins/*.c`.
 ```
 npm install
 npm run build   # bundles src/ into plugin/events/*.js (generated, committed)
-npm test        # golden, differential (lua5.4 vs gcc), header compile tests
+npm test        # golden, differential (lua5.4 vs gcc and strict clang), header compile tests
 npm run docs    # regenerate docs/LUA-API.md
 node tools/e2e.js script.lua v1=7 --build   # real engine export + ROM (needs Steam, xvfb)
 ```
