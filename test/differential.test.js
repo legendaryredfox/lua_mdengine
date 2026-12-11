@@ -12,7 +12,9 @@ const have = (cmd) => spawnSync(cmd, ["--version"]).status !== null && !spawnSyn
 const skip = !(have("lua5.4") && have("gcc")) && "needs lua5.4 and gcc";
 
 // clang with every warning an error, as stricter compilers may treat them.
+// The SNES engine's compiler follows clang 23: prefer it when installed.
 const CLANG_STRICT = ["-std=c99", "-pedantic-errors", "-Wall", "-Wextra", "-Werror"];
+const CLANG = process.env.CLANG || ["clang-23", "clang"].find(have);
 
 // Lua prelude: log(n) prints n. C side: TBCE_LogParam prints "%d\n".
 const programs = {
@@ -344,13 +346,13 @@ for (const [name, lua] of Object.entries(programs)) {
     // Other consoles do not build with GCC (the SNES engine uses LLVM-MOS):
     // the C must be standard C99, free of clang warnings and of undefined
     // behaviour, also where int has 16 bits (msp430 stands in for the 65816).
-    if (have("clang")) {
-      const strict = spawnSync("clang", [...CLANG_STRICT, "-fsanitize=undefined", "-fno-sanitize-recover=all", "-o", exe, cFile], { encoding: "utf8" });
+    if (CLANG) {
+      const strict = spawnSync(CLANG, [...CLANG_STRICT, "-fsanitize=undefined", "-fno-sanitize-recover=all", "-o", exe, cFile], { encoding: "utf8" });
       assert.strictEqual(strict.status, 0, strict.stderr);
       const run = spawnSync(exe, { encoding: "utf8" });
       assert.strictEqual(run.stderr, "");
       assert.strictEqual(run.stdout, expected.stdout);
-      const int16 = spawnSync("clang", [...CLANG_STRICT, "--target=msp430", "-ffreestanding", "-fsyntax-only", "-include", "stdint.h", "-include", "stdbool.h", "-x", "c", "-"], {
+      const int16 = spawnSync(CLANG, [...CLANG_STRICT, "--target=msp430", "-ffreestanding", "-fsyntax-only", "-include", "stdint.h", "-include", "stdbool.h", "-x", "c", "-"], {
         input: `typedef int16_t s16;\ntypedef int32_t s32;\n#define TBCE_LogParam(f, v) ((void)(v))\n` +
           `#define TBCE_Abs(VAL) (((VAL) < 0)?-(VAL):(VAL))\n#define TBCE_Min(A,B) (((A)<(B))?(A):(B))\n#define TBCE_Max(A,B) (((A)>(B))?(A):(B))\n` +
           `#define TBCE_Clamp(VAL, MIN, MAX) TBCE_Min( MAX, TBCE_Max(MIN, VAL) )\n` +
