@@ -78,6 +78,29 @@ v2 = math.floor(f * 4)`);
   assert.deepStrictEqual(run(SETTLED), [55 + 120, 15]);
 });
 
+test("emulator: recursion stack, shifts, zero divisor, int vs fixed point", { skip, timeout: 700000 }, () => {
+  const run = build(`
+local function fib(n)
+  if n < 2 then return n end
+  return fib(n - 1) + fib(n - 2)
+end
+local function d(n)
+  if n == 0 then return 0 end
+  return 1 + d(n - 1)
+end
+local x = -1000
+local back = -1
+v1 = fib(10) + d(100) + (12 << back) + ((x >> 20) & 4095)
+local z = v1 - v1
+local a = 7
+v2 = 1000 + a // z + a % z + math.floor(a / z)
+local big = 200
+if big > 0.5 then v2 = v2 + 10000 end`);
+  // fib 55, d stops at the stack (33), 12 << -1 is 6, the logical shift
+  // keeps ones (4095). A zero divisor does not trap: 0, 0, saturated 127.
+  assert.deepStrictEqual(run(SETTLED), [55 + 33 + 6 + 4095, 1000 + 127 + 10000]);
+});
+
 test("emulator: wait inside if keeps the callback suspended, then resumes", { skip, timeout: 700000 }, () => {
   const run = build(
     `if v2 == 0 then
