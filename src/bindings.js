@@ -60,8 +60,8 @@ const bindings = {
   // Not in Lua: TBCE_Clamp(value, min, max).
   "math.clamp": { format: "(s16)TBCE_Clamp($1, $2, $3)", params: ["num", "num", "num"], returns: "num" },
   // math.random(min, max): inclusive, like Lua. Only the two argument form.
-  // TBCE_RandomRange evaluates its arguments more than once (they are pure).
-  "math.random": { format: "(s16)TBCE_RandomRange($1, $2)", params: ["int", "int"], returns: "int" },
+  // TBCE_RandomRange uses its first argument twice in one expression.
+  "math.random": { format: "(s16)TBCE_RandomRange($1, $2)", params: ["int", "int"], returns: "int", once: [0] },
 
   // Fixed point (ff16, 8.8) to integer.
   "math.floor": { format: "$1", formatFix: "(s16)($1 >> 8)", params: ["num"], returns: "int" },

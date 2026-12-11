@@ -8,7 +8,6 @@ const { spawnSync } = require("node:child_process");
 const root = path.join(__dirname, "..");
 const plugin = path.join(root, "plugin");
 const manifest = JSON.parse(fs.readFileSync(path.join(plugin, "plugin.json"), "utf8"));
-const engine = JSON.parse(fs.readFileSync(path.join(plugin, "engine/engine.json"), "utf8"));
 
 for (const required of ["type", "name", "author", "version", "description"]) {
   if (!manifest[required]) {
@@ -32,4 +31,4 @@ if (r.status !== 0) {
   console.error(r.stderr || r.error);
   process.exit(1);
 }
-console.log(`${out} (plugin ${manifest.version}, engine ${engine.version})`);
+console.log(`${out} (plugin ${manifest.version})`);

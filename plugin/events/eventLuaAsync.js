@@ -2050,9 +2050,21 @@ var require_emitter = __commonJS({
         this.protos = /* @__PURE__ */ new Set();
         this.requires = /* @__PURE__ */ new Set();
         this.fns = [];
+        this.temps = [];
+        this.tempUid = 0;
       }
       tag() {
         return `${this.prefix}${++this.uid}`;
+      }
+      // A scratch s16 for the current script or function body. The leading
+      // underscore with no name part cannot clash with declare() names.
+      temp() {
+        const name = `_t${this.prefix}${++this.tempUid}`;
+        this.temps.push(name);
+        return name;
+      }
+      tempDecl() {
+        return this.temps.length ? ["  ".repeat(this.depth) + `s16 ${this.temps.join(", ")};`] : [];
       }
       // -- diagnostics --------------------------------------------------------
       error(node, message) {
@@ -2101,7 +2113,7 @@ var require_emitter = __commonJS({
         this.scopes.push(/* @__PURE__ */ new Map());
         this.statements(chunk.body);
         this.scopes.pop();
-        this.lines.unshift(...this.protos);
+        this.lines.unshift(...this.protos, ...this.tempDecl());
         return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires], waits: this.waits };
       }
       // Compile-time integer literal argument (optionally negated), or null + error.
@@ -2275,8 +2287,9 @@ var require_emitter = __commonJS({
         const entry = this.scopes[this.scopes.length - 1];
         fn.cname = `${name}_${this.tag()}`;
         entry.set(name, { cname: fn.cname, fn });
-        const outer = { lines: this.lines, depth: this.depth };
+        const outer = { lines: this.lines, depth: this.depth, temps: this.temps };
         this.lines = [];
+        this.temps = [];
         this.depth = outer.depth + 1;
         this.scopes.push(/* @__PURE__ */ new Map());
         this.fns.push(fn);
@@ -2289,7 +2302,8 @@ var require_emitter = __commonJS({
         this.fns.pop();
         this.scopes.pop();
         fn.done = true;
-        const body = this.lines;
+        const body = [...this.tempDecl(), ...this.lines];
+        this.temps = outer.temps;
         this.lines = outer.lines;
         this.depth = outer.depth;
         const ret = CTYPE[fn.ret] || "void";
@@ -2583,7 +2597,7 @@ var require_emitter = __commonJS({
         }
         if (op === "//" || op === "%") {
           if (!this.need(e.left, l, "int") || !this.need(e.right, r, "int")) return bad();
-          return { code: floorOp(op, l.code, r.code), type: "int" };
+          return { code: this.floorOp(op, l.code, r.code), type: "int" };
         }
         if (COMPARE[op]) {
           if (l.type !== r.type) {
@@ -2635,6 +2649,18 @@ var require_emitter = __commonJS({
         if (!l.type || !r.type) return bad();
         if (!this.need(e.left, l, "bool") || !this.need(e.right, r, "bool")) return bad();
         return { code: `(${l.code} ${e.operator === "and" ? "&&" : "||"} ${r.code})`, type: "bool" };
+      }
+      // Lua floor semantics in standard C (no GCC statement expression, so other
+      // consoles' compilers accept it). Operands go through temporaries because
+      // they may have side effects and are used more than once.
+      floorOp(op, a, b) {
+        const x = this.temp();
+        const y = this.temp();
+        const differ = `(${x} < 0) != (${y} < 0)`;
+        if (op === "//") {
+          return `(${x} = ${a}, ${y} = ${b}, (s16)(${x} / ${y} - (${x} % ${y} != 0 && ${differ})))`;
+        }
+        return `(${x} = ${a}, ${y} = ${b}, ${x} %= ${y}, (s16)(${x} != 0 && ${differ} ? ${x} + ${y} : ${x}))`;
       }
       need(node, r, type) {
         if (r.type === type) return true;
@@ -2714,8 +2740,15 @@ var require_emitter = __commonJS({
           return r.code;
         });
         if (args.some((a) => a === null)) return null;
+        const setup = (binding.once || []).filter((i) => !/^\w+$/.test(args[i])).map((i) => {
+          const t = this.temp();
+          const assign = `${t} = ${args[i]}`;
+          args[i] = t;
+          return assign;
+        });
         const fmt = anyFix && binding.formatFix ? binding.formatFix : binding.format;
-        const code = fmt ? fmt.replace(/\$(\d+)/g, (_, n) => args[n - 1]) : `${binding.c}(${args.join(", ")})`;
+        const call = fmt ? fmt.replace(/\$(\d+)/g, (_, n) => args[n - 1]) : `${binding.c}(${args.join(", ")})`;
+        const code = setup.length ? `(${[...setup, call].join(", ")})` : call;
         const type = binding.returns === "num" ? anyFix ? "fix" : "int" : binding.returns;
         if (binding.prototype) this.protos.add(binding.prototype);
         if (binding.requires) this.requires.add(binding.requires);
@@ -2724,12 +2757,6 @@ var require_emitter = __commonJS({
     };
     function bad() {
       return { code: "0", type: null };
-    }
-    function floorOp(op, a, b) {
-      if (op === "//") {
-        return `({ s16 _a = ${a}, _b = ${b}, _q = _a / _b; if ((_a % _b != 0) && ((_a < 0) != (_b < 0))) _q--; _q; })`;
-      }
-      return `({ s16 _a = ${a}, _b = ${b}, _r = _a % _b; if (_r != 0 && ((_r < 0) != (_b < 0))) _r += _b; _r; })`;
     }
     function emit(chunk, bindings, opts) {
       return new Emitter(bindings, opts).run(chunk);
@@ -2792,8 +2819,8 @@ var require_bindings = __commonJS({
       // Not in Lua: TBCE_Clamp(value, min, max).
       "math.clamp": { format: "(s16)TBCE_Clamp($1, $2, $3)", params: ["num", "num", "num"], returns: "num" },
       // math.random(min, max): inclusive, like Lua. Only the two argument form.
-      // TBCE_RandomRange evaluates its arguments more than once (they are pure).
-      "math.random": { format: "(s16)TBCE_RandomRange($1, $2)", params: ["int", "int"], returns: "int" },
+      // TBCE_RandomRange uses its first argument twice in one expression.
+      "math.random": { format: "(s16)TBCE_RandomRange($1, $2)", params: ["int", "int"], returns: "int", once: [0] },
       // Fixed point (ff16, 8.8) to integer.
       "math.floor": { format: "$1", formatFix: "(s16)($1 >> 8)", params: ["num"], returns: "int" },
       "math.ceil": { format: "$1", formatFix: "(s16)(((s32)$1 + 255) >> 8)", params: ["num"], returns: "int" },

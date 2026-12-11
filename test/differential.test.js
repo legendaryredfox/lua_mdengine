@@ -134,6 +134,24 @@ const programs = {
     log(-7 % -2)
     log(6 // 3)
     log(6 % 3)`.replace("for _, a in ipairs({}) do end\n", ""),
+  floordiv_nested: `
+    local n = 0
+    local function next(step)
+      n = n + step
+      return n
+    end
+    local function digits(x)
+      if x < 10 then return x % 7 end
+      return digits(x // 10) + x % 10 // 2
+    end
+    log(next(3) // next(1) % 5)
+    log(-next(5) % (next(2) // 3))
+    log(digits(9876))
+    for i = -20 // 3, 20 % 7 do
+      if i % 3 == 0 and i // 2 < 2 then log(i) end
+    end
+    while n % 4 ~= 0 do n = n + 1 end
+    log(n)`,
   logic: `
     local a = 5
     local f = a > 3 and a < 10

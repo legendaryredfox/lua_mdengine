@@ -70,10 +70,26 @@ class Emitter {
     this.protos = new Set(); // extern prototypes of called user C functions
     this.requires = new Set(); // engine feature macros used by bound calls
     this.fns = []; // stack of functions being emitted
+    // Scratch s16 names of the script or function body being emitted, declared
+    // at its top by tempDecl().
+    this.temps = [];
+    this.tempUid = 0;
   }
 
   tag() {
     return `${this.prefix}${++this.uid}`;
+  }
+
+  // A scratch s16 for the current script or function body. The leading
+  // underscore with no name part cannot clash with declare() names.
+  temp() {
+    const name = `_t${this.prefix}${++this.tempUid}`;
+    this.temps.push(name);
+    return name;
+  }
+
+  tempDecl() {
+    return this.temps.length ? ["  ".repeat(this.depth) + `s16 ${this.temps.join(", ")};`] : [];
   }
 
   // -- diagnostics --------------------------------------------------------
@@ -133,7 +149,7 @@ class Emitter {
     this.scopes.push(new Map());
     this.statements(chunk.body);
     this.scopes.pop();
-    this.lines.unshift(...this.protos);
+    this.lines.unshift(...this.protos, ...this.tempDecl());
     return { lines: this.lines, diagnostics: this.diagnostics, requires: [...this.requires], waits: this.waits };
   }
 
@@ -330,8 +346,9 @@ class Emitter {
     fn.cname = `${name}_${this.tag()}`;
     entry.set(name, { cname: fn.cname, fn });
 
-    const outer = { lines: this.lines, depth: this.depth };
+    const outer = { lines: this.lines, depth: this.depth, temps: this.temps };
     this.lines = [];
+    this.temps = [];
     this.depth = outer.depth + 1;
     this.scopes.push(new Map());
     this.fns.push(fn);
@@ -344,7 +361,8 @@ class Emitter {
     this.fns.pop();
     this.scopes.pop();
     fn.done = true;
-    const body = this.lines;
+    const body = [...this.tempDecl(), ...this.lines];
+    this.temps = outer.temps;
     this.lines = outer.lines;
     this.depth = outer.depth;
 
@@ -666,7 +684,7 @@ class Emitter {
     }
     if (op === "//" || op === "%") {
       if (!this.need(e.left, l, "int") || !this.need(e.right, r, "int")) return bad();
-      return { code: floorOp(op, l.code, r.code), type: "int" };
+      return { code: this.floorOp(op, l.code, r.code), type: "int" };
     }
     if (COMPARE[op]) {
       if (l.type !== r.type) {
@@ -723,6 +741,19 @@ class Emitter {
     if (!l.type || !r.type) return bad();
     if (!this.need(e.left, l, "bool") || !this.need(e.right, r, "bool")) return bad();
     return { code: `(${l.code} ${e.operator === "and" ? "&&" : "||"} ${r.code})`, type: "bool" };
+  }
+
+  // Lua floor semantics in standard C (no GCC statement expression, so other
+  // consoles' compilers accept it). Operands go through temporaries because
+  // they may have side effects and are used more than once.
+  floorOp(op, a, b) {
+    const x = this.temp();
+    const y = this.temp();
+    const differ = `(${x} < 0) != (${y} < 0)`;
+    if (op === "//") {
+      return `(${x} = ${a}, ${y} = ${b}, (s16)(${x} / ${y} - (${x} % ${y} != 0 && ${differ})))`;
+    }
+    return `(${x} = ${a}, ${y} = ${b}, ${x} %= ${y}, (s16)(${x} != 0 && ${differ} ? ${x} + ${y} : ${x}))`;
   }
 
   need(node, r, type) {
@@ -808,10 +839,20 @@ class Emitter {
       return r.code;
     });
     if (args.some((a) => a === null)) return null;
+    // Arguments the C macro uses twice in one expression: evaluate them once.
+    const setup = (binding.once || [])
+      .filter((i) => !/^\w+$/.test(args[i]))
+      .map((i) => {
+        const t = this.temp();
+        const assign = `${t} = ${args[i]}`;
+        args[i] = t;
+        return assign;
+      });
     const fmt = anyFix && binding.formatFix ? binding.formatFix : binding.format;
-    const code = fmt
+    const call = fmt
       ? fmt.replace(/\$(\d+)/g, (_, n) => args[n - 1])
       : `${binding.c}(${args.join(", ")})`;
+    const code = setup.length ? `(${[...setup, call].join(", ")})` : call;
     const type = binding.returns === "num" ? (anyFix ? "fix" : "int") : binding.returns;
     if (binding.prototype) this.protos.add(binding.prototype);
     if (binding.requires) this.requires.add(binding.requires); // also when used inside an expression
@@ -822,14 +863,6 @@ class Emitter {
 
 function bad() {
   return { code: "0", type: null };
-}
-
-// Lua floor semantics via GCC statement expressions (m68k-elf-gcc supports them).
-function floorOp(op, a, b) {
-  if (op === "//") {
-    return `({ s16 _a = ${a}, _b = ${b}, _q = _a / _b; if ((_a % _b != 0) && ((_a < 0) != (_b < 0))) _q--; _q; })`;
-  }
-  return `({ s16 _a = ${a}, _b = ${b}, _r = _a % _b; if (_r != 0 && ((_r < 0) != (_b < 0))) _r += _b; _r; })`;
 }
 
 function emit(chunk, bindings, opts) {

@@ -497,3 +497,14 @@ test("handler errors", () => {
   const x = bad("local k = 1\non_timer(1, 10, function()\n  log(k)\nend)", /in on_timer handler: unknown variable 'k'/);
   assert.strictEqual(x.diagnostics.find((d) => /unknown variable/.test(d.message)).line, 3);
 });
+
+test("// and % use standard C, no GCC statement expressions", () => {
+  const lines = ok("local a = -7\nlocal b = a // 2 + a % 3");
+  assert.strictEqual(lines[0], "s16 _t1, _t2, _t3, _t4;");
+  assert.ok(!lines.join("\n").includes("({"));
+});
+
+test("math.random evaluates its first argument once", () => {
+  assert.ok(ok("local a = 7\nlog(math.random(a % 3, 9))").join("\n").includes("TBCE_RandomRange(_t3, 9)"));
+  assert.ok(ok("log(math.random(1, 9))").join("\n").includes("TBCE_RandomRange(1, 9)"));
+});
