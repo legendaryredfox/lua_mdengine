@@ -77,7 +77,18 @@ var require_varFields = __commonJS({
       defaultValue: "LAST_VARIABLE",
       width: "50%"
     }));
-    var resolver2 = (input, variableAccess) => (name2) => VAR_SLOTS.includes(name2) && input[name2] ? variableAccess(input[name2]) : null;
+    var resolver2 = (input, variableAccess, used) => (name2) => {
+      if (!VAR_SLOTS.includes(name2) || !input[name2]) return null;
+      if (used) used.add(name2);
+      return variableAccess(input[name2]);
+    };
+    var sharedSlotWarnings2 = (input, used) => {
+      const byVar = /* @__PURE__ */ new Map();
+      for (const name2 of VAR_SLOTS) {
+        if (used.has(name2)) byVar.set(input[name2], [...byVar.get(input[name2]) || [], name2]);
+      }
+      return [...byVar.values()].filter((names) => names.length > 1).map((names) => `${names.join(", ")} are the same engine variable; pick a different variable for each`);
+    };
     var ACTOR_SLOTS = ["a1", "a2", "a3", "a4"];
     var actorFields = (lang) => ACTOR_SLOTS.map((key) => ({
       key,
@@ -110,6 +121,7 @@ var require_varFields = __commonJS({
       VAR_SLOTS,
       varFields: varFields2,
       resolver: resolver2,
+      sharedSlotWarnings: sharedSlotWarnings2,
       ACTOR_SLOTS,
       actorFields,
       actorResolver
@@ -130,6 +142,12 @@ var require_cmodules = __commonJS({
       ["TBCE_Pathfind", "NEEDS_PATHFINDING"],
       ["TBCE_Array", "NEEDS_ARRAYS"],
       ["TBCE_Physics", "NEEDS_PHYSICS"],
+      // Actor fields that only exist with physics (TBCE_Actor.h).
+      ["TBCE_ActorGetVelocity", "NEEDS_PHYSICS"],
+      ["TBCE_ActorSetVelocity", "NEEDS_PHYSICS"],
+      ["TBCE_ActorInvertVelocity", "NEEDS_PHYSICS"],
+      ["TBCE_ActorGetAcceleration", "NEEDS_PHYSICS"],
+      ["TBCE_ActorSetAcceleration", "NEEDS_PHYSICS"],
       ["TBCE_PaletteCycle", "NEEDS_PALETTE_CYCLE"],
       ["TBCE_LineWave", "NEEDS_LINE_WAVE"]
     ];
@@ -150,7 +168,7 @@ var require_cmodules = __commonJS({
 
 // src/eventC.js
 var { substituteVars } = require_cvars();
-var { varFields, resolver } = require_varFields();
+var { varFields, resolver, sharedSlotWarnings } = require_varFields();
 var { usedModules } = require_cmodules();
 var id = "PLUGIN_C_SCRIPT";
 var groups = ["EVENT_GROUP_PLUGINS"];
@@ -171,10 +189,12 @@ var compile = (input, helpers) => {
   const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine } = helpers;
   const source = String(input.code || "").trimEnd();
   if (!source) return;
-  const { code, unresolved } = substituteVars(source, resolver(input, variableAccess));
+  const used = /* @__PURE__ */ new Set();
+  const { code, unresolved } = substituteVars(source, resolver(input, variableAccess, used));
   for (const v of unresolved) {
     warnings(`C Script: '${v}' is used but no variable is picked for it`);
   }
+  for (const w of sharedSlotWarnings(input, used)) warnings(`C Script: ${w}`);
   for (const define of usedModules(code)) registerCDefine(define);
   cmnt("C Script");
   startLine();

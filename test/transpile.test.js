@@ -159,7 +159,8 @@ test("repeat until sees body locals", () => {
 
 test("math bindings", () => {
   assert.deepStrictEqual(ok("local x = math.clamp(math.abs(-3), 0, 2)"), [
-    "s16 x_1 = (s16)TBCE_Clamp((s16)TBCE_Abs(-3), 0, 2);",
+    "s16 _t1;",
+    "s16 x_1 = (_t1 = (s16)TBCE_Abs(-3), (s16)TBCE_Clamp(_t1, 0, 2));",
   ]);
   fails("local x = math.min(1)", /takes 2 argument/);
   fails("local x = math.abs(true)", /must be a number/);
@@ -597,4 +598,79 @@ test("expanding local functions is bounded", () => {
   const lua = ["local function f0(x) return x + 1 end"];
   for (let i = 1; i < 12; i++) lua.push(`local function f${i}(x) return f${i - 1}(x) + f${i - 1}(x) end`);
   fails(lua.join("\n"), /too many local function calls/);
+});
+
+// -- review fixes ----------------------------------------------------------
+
+test("int compared with fixed point is widened, not wrapped", () => {
+  const c = ok("local x = 200\nif x > 0.5 then log(1) end").join("\n");
+  assert.ok(c.includes("if ((s32)x_1 * 256 > 128) {"), c);
+  // A literal outside the fixed point range gives a known result.
+  assert.ok(ok("local f = 0.5\nif f < 200 then log(2) end").includes("if (1) {"));
+  assert.ok(ok("local f = 0.5\nif 300 < f then log(3) end").includes("if (0) {"));
+  assert.ok(ok("local f = 0.5\nif f == -300 then log(4) end").includes("if (0) {"));
+});
+
+test("hex literals with the digit E stay integers", () => {
+  assert.deepStrictEqual(ok("local m = 0x1E\nlocal b = m & 0xE0"), ["s16 m_1 = 30;", "s16 b_2 = (s16)(m_1 & 224);"]);
+  assert.deepStrictEqual(ok("wait(0x0E)"), ["//@wait 14"]);
+});
+
+test("a tiny wait_seconds is written as a plain decimal", () => {
+  assert.deepStrictEqual(ok("wait_seconds(0.0000001)"), ["//@wait 0s"]);
+  assert.deepStrictEqual(ok("wait_seconds(0.25)"), ["//@wait 0.25s"]);
+});
+
+test("the local function limit error survives nested expansions", () => {
+  const lua = [
+    "local function h() v1 = v1 + 1 end",
+    `local function g() ${"h() ".repeat(20)}end`,
+    `local function f() ${"g() ".repeat(20)}end`,
+    "f()",
+    "f()",
+  ].join("\n");
+  const r = transpile(lua, { globals: (n) => (n === "v1" ? "VAR_1" : null) });
+  assert.deepStrictEqual(r.lines, []);
+  assert.strictEqual(r.diagnostics.filter((d) => /too many local function calls/.test(d.message)).length, 1);
+});
+
+test("math macros evaluate an argument with a call once", () => {
+  const c = ok("log(math.abs(math.random(-5, 5)))\nlog(math.min(math.random(1, 6), 3))").join("\n");
+  assert.ok(c.includes("(_t1 = (s16)TBCE_RandomRange(-5, 5), (s16)TBCE_Abs(_t1))"), c);
+  assert.ok(c.includes("(_t2 = (s16)TBCE_RandomRange(1, 6), (s16)TBCE_Min(_t2, 3))"), c);
+});
+
+test("division by a value that may be zero is guarded, by literal zero is an error", () => {
+  const c = ok("local a = 7\nlocal b = 0\nlog(a // b)\nlog(a % b)\nlocal f = a / b").join("\n");
+  assert.ok(c.includes("_t2 == 0 ? 0 :"), c);
+  assert.ok(c.includes("_t4 == 0 ? 0 :"), c);
+  assert.ok(c.includes("_t6 != 0 ? (s16)((s32)_t5 * 256 / _t6) : _t5 > 0 ? 32767 : _t5 < 0 ? -32768 : 0"), c);
+  assert.ok(!ok("local a = 7\nlog(a // 2)").join("\n").includes("== 0 ?"));
+  fails("log(5 // 0)", /division by zero/);
+  fails("log(5 % 0)", /modulo by zero/);
+  fails("local f = 5 / 0", /division by zero/);
+});
+
+test("shifts follow Lua for negative and large counts", () => {
+  const c = ok("local x = 12\nlog(x << -1)\nlog(x << 16)\nlog(x >> 70)\nlog(x >> 20)").join("\n");
+  assert.ok(c.includes("(s16)((unsigned long)(s32)x_1 >> 1)"), c);
+  assert.ok(c.includes('TBCE_LogParam("%d", 0);'), c);
+  assert.ok(c.includes("(s16)((unsigned long long)(long long)x_1 >> 20)"), c);
+  const r = ok("local x = 12\nlocal n = 3\nlog(x << n)").join("\n");
+  assert.ok(r.includes("_t2 <= -64 || _t2 >= 64 ? 0 : _t2 >= 0 ?"), r);
+});
+
+test("handlers can call C functions declared with --@c", () => {
+  const r = transpile("--@c void foo(void)\non_input(1, BTN_A, function()\n  foo()\nend)");
+  assert.deepStrictEqual(r.diagnostics, []);
+  const marker = JSON.parse(r.lines.find((l) => l.startsWith("//@call ")).slice(8));
+  assert.match(marker.code, /^--@c void foo\(void\)\n/);
+  // Line numbers of handler errors still point at the outer script.
+  const bad = transpile("--@c void foo(void)\non_input(1, BTN_A, function()\n  foo()\n  bar()\nend)");
+  assert.strictEqual(bad.diagnostics[0].line, 4);
+});
+
+test("--@c cannot take the wait names or C keywords", () => {
+  fails("--@c void wait(s16 v)\nwait(2)", /'wait' cannot be the name/);
+  fails("--@c s16 int(s16 v)", /'int' cannot be the name/);
 });

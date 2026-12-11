@@ -1997,6 +1997,91 @@ var require_parser = __commonJS({
   }
 });
 
+// src/cdecl.js
+var require_cdecl = __commonJS({
+  "src/cdecl.js"(exports2, module2) {
+    var TYPES = { s16: "int", int: "int", bool: "bool", ff16: "fix" };
+    var CTYPES = { int: "s16", bool: "bool", fix: "ff16" };
+    var LINE = /^\s*--\s*@c\s+(.*?)\s*;?\s*$/;
+    var PROTO = /^(\w+)\s+([A-Za-z_]\w*)\s*\(([^)]*)\)$/;
+    var RESERVED = /* @__PURE__ */ new Set([
+      "auto",
+      "break",
+      "case",
+      "char",
+      "const",
+      "continue",
+      "default",
+      "do",
+      "double",
+      "else",
+      "enum",
+      "extern",
+      "float",
+      "for",
+      "goto",
+      "if",
+      "inline",
+      "int",
+      "long",
+      "register",
+      "restrict",
+      "return",
+      "short",
+      "signed",
+      "sizeof",
+      "static",
+      "struct",
+      "switch",
+      "typedef",
+      "union",
+      "unsigned",
+      "void",
+      "volatile",
+      "while",
+      "bool",
+      "true",
+      "false",
+      "wait",
+      "wait_seconds"
+    ]);
+    function directiveLines(code) {
+      return code.split("\n").filter((text) => LINE.test(text));
+    }
+    function extractDecls(code) {
+      const bindings = {};
+      const errors = [];
+      code.split("\n").forEach((text, idx) => {
+        const m = LINE.exec(text);
+        if (!m) return;
+        const line = idx + 1;
+        const p = PROTO.exec(m[1]);
+        if (!p) return errors.push({ line, message: `bad C declaration '${m[1]}' (expected: --@c type name(type arg, ...))` });
+        const [, retName, name, rawParams] = p;
+        if (RESERVED.has(name)) return errors.push({ line, message: `'${name}' cannot be the name of a C function here` });
+        const returns = retName === "void" ? "void" : TYPES[retName];
+        if (!returns) return errors.push({ line, message: `unsupported return type '${retName}' (void, s16, int, bool, ff16)` });
+        const params = [];
+        const list = rawParams.trim();
+        if (list && list !== "void") {
+          for (const part of list.split(",")) {
+            const tm = /^\s*(\w+)(?:\s+[A-Za-z_]\w*)?\s*$/.exec(part);
+            const t = tm && TYPES[tm[1]];
+            if (!t) return errors.push({ line, message: `unsupported parameter '${part.trim()}' (s16, int, bool, ff16)` });
+            params.push(t);
+          }
+        }
+        if (bindings[name]) return errors.push({ line, message: `'${name}' declared twice` });
+        const ctypes = params.map((t) => CTYPES[t]).join(", ") || "void";
+        const cret = returns === "void" ? "void" : CTYPES[returns];
+        bindings[name] = { c: name, params, returns, prototype: `extern ${cret} ${name}(${ctypes});` };
+      });
+      return { bindings, errors };
+    }
+    module2.exports = { extractDecls, directiveLines };
+  }
+});
+
 // src/emitter.js
 var require_emitter = __commonJS({
   "src/emitter.js"(exports2, module2) {
@@ -2042,7 +2127,8 @@ var require_emitter = __commonJS({
     var MAX_INLINE = 500;
     var MAX_DEPTH = 32;
     var SCALAR = /* @__PURE__ */ new Set(["int", "bool", "fix"]);
-    var isFloatRaw = (raw) => /[.eE]/.test(raw.replace(/^0[xX]/, ""));
+    var { directiveLines } = require_cdecl();
+    var isFloatRaw = (raw) => /^0[xX]/.test(raw) ? /[.pP]/.test(raw) : /[.eE]/.test(raw);
     var ARITH = { "+": "+", "-": "-", "*": "*" };
     var COMPARE = { "<": "<", "<=": "<=", ">": ">", ">=": ">=", "==": "==", "~=": "!=" };
     var BITWISE = { "&": "&", "|": "|", "~": "^", "<<": "<<", ">>": ">>" };
@@ -2158,8 +2244,10 @@ var require_emitter = __commonJS({
         }
         const body = node.body;
         if (!body.length) return "";
-        const text = this.source.slice(body[0].range[0], body[body.length - 1].range[1]);
-        const first = body[0].loc.start.line;
+        const decls = directiveLines(this.source);
+        const head = decls.length ? decls.join("\n") + "\n" : "";
+        const text = head + this.source.slice(body[0].range[0], body[body.length - 1].range[1]);
+        const first = body[0].loc.start.line - decls.length;
         for (const d of this.validateBody(text)) {
           this.diagnostics.push({ ...d, line: (d.line || 1) + first - 1, message: `in ${what} handler: ${d.message}` });
         }
@@ -2198,7 +2286,7 @@ var require_emitter = __commonJS({
           return this.error(s, "wait_seconds() takes one number literal, 0..60 seconds (e.g. 0.5)");
         }
         this.waits++;
-        this.out(`${WAIT_MARK}${num.value}s`);
+        this.out(`${WAIT_MARK}${Number(num.value.toFixed(4))}s`);
       }
       statements(list) {
         for (const s of list) this.statement(s);
@@ -2486,7 +2574,10 @@ var require_emitter = __commonJS({
       inlineCall(e, fn, args, discard) {
         const type = fn.ret || "void";
         if (++this.inlined > MAX_INLINE) {
-          this.error(e, `too many local function calls (each one is expanded in place, limit ${MAX_INLINE})`);
+          if (!this.inlineLimit) {
+            this.error(e, `too many local function calls (each one is expanded in place, limit ${MAX_INLINE})`);
+            this.inlineLimit = this.diagnostics[this.diagnostics.length - 1];
+          }
           return null;
         }
         const result = type === "void" || discard ? "" : this.temp();
@@ -2498,6 +2589,7 @@ var require_emitter = __commonJS({
           this.inlineBody(fn, site, args);
         }
         this.diagnostics.length = reported;
+        if (this.inlineLimit && !this.diagnostics.includes(this.inlineLimit)) this.diagnostics.push(this.inlineLimit);
         return { code: result, type, name: fn.name };
       }
       returnStatement(s) {
@@ -2847,7 +2939,12 @@ var require_emitter = __commonJS({
         }
         if (op === "//" || op === "%") {
           if (!this.need(e.left, l, "int") || !this.need(e.right, r, "int")) return bad();
-          return { code: this.floorOp(op, l.code, r.code), type: "int" };
+          const code = this.floorOp(op, l.code, r.code);
+          if (!code) {
+            this.error(e, op === "%" ? "modulo by zero" : "division by zero");
+            return bad();
+          }
+          return { code, type: "int" };
         }
         if (COMPARE[op]) {
           if (l.type !== r.type) {
@@ -2876,9 +2973,18 @@ var require_emitter = __commonJS({
         const lf = l.type === "fix";
         const rf = r.type === "fix";
         if (COMPARE[op]) {
-          const a = this.toFix(l);
-          const b = this.toFix(r);
-          return { code: `(${a.code} ${COMPARE[op]} ${b.code})`, type: "bool" };
+          const lit = (v) => v.type === "int" && /^-?\d+$/.test(v.code);
+          const over = (v) => lit(v) && (Number(v.code) * 256 > FIX_MAX || Number(v.code) * 256 < FIX_MIN);
+          if (over(l) || over(r)) {
+            const [fixSide, n, flip] = over(r) ? [l, Number(r.code), false] : [r, Number(l.code), true];
+            const fixLess = n > 0;
+            const lessOp = flip ? { "<": ">", "<=": ">=", ">": "<", ">=": "<=" }[op] || op : op;
+            const value = { "<": fixLess, "<=": fixLess, ">": !fixLess, ">=": !fixLess, "==": false, "~=": true }[lessOp];
+            const keep = /^-?\w+$/.test(fixSide.code) ? "" : `(void)(${fixSide.code}), `;
+            return { code: keep ? `(${keep}${value ? 1 : 0})` : value ? "1" : "0", type: "bool" };
+          }
+          const wide = (v) => v.type === "fix" ? v.code : lit(v) ? this.toFix(v).code : `(s32)${v.code} * ${1 << FIX_SHIFT}`;
+          return { code: `(${wide(l)} ${COMPARE[op]} ${wide(r)})`, type: "bool" };
         }
         if (op === "+" || op === "-") {
           const a = this.toFix(l);
@@ -2889,9 +2995,21 @@ var require_emitter = __commonJS({
           if (lf && rf) return { code: `(s16)(((s32)${l.code} * ${r.code}) >> ${FIX_SHIFT})`, type: "fix" };
           return { code: `(s16)((s32)${l.code} * ${r.code})`, type: "fix" };
         }
-        if (lf && !rf) return { code: `(s16)((s32)${l.code} / ${r.code})`, type: "fix" };
-        const scale = !lf && rf ? 1 << 2 * FIX_SHIFT : 1 << FIX_SHIFT;
-        return { code: `(s16)((s32)${l.code} * ${scale} / ${r.code})`, type: "fix" };
+        const scale = lf && !rf ? 1 : !lf && rf ? 1 << 2 * FIX_SHIFT : 1 << FIX_SHIFT;
+        const mul = scale === 1 ? "" : ` * ${scale}`;
+        if (/^-?\d+$/.test(r.code)) {
+          if (Number(r.code) === 0) {
+            this.error(e, "division by zero");
+            return bad();
+          }
+          return { code: `(s16)((s32)${l.code}${mul} / ${r.code})`, type: "fix" };
+        }
+        const x = this.temp();
+        const y = this.temp();
+        return {
+          code: `(${x} = ${l.code}, ${y} = ${r.code}, ${y} != 0 ? (s16)((s32)${x}${mul} / ${y}) : ${x} > 0 ? ${FIX_MAX} : ${x} < 0 ? ${FIX_MIN} : 0)`,
+          type: "fix"
+        };
       }
       logical(e) {
         const l = this.expr(e.left);
@@ -2913,22 +3031,38 @@ var require_emitter = __commonJS({
       // consoles' compilers accept it). Operands go through temporaries because
       // they may have side effects and are used more than once.
       floorOp(op, a, b) {
+        if (/^-?\d+$/.test(b) && Number(b) === 0) return null;
         const x = this.temp();
         const y = this.temp();
         const differ = `(${x} < 0) != (${y} < 0)`;
+        const guard = /^-?\d+$/.test(b) ? "" : `${y} == 0 ? 0 : `;
         if (op === "//") {
-          return `(${x} = ${a}, ${y} = ${b}, (s16)((s32)${x} / ${y} - ((s32)${x} % ${y} != 0 && ${differ})))`;
+          return `(${x} = ${a}, ${y} = ${b}, ${guard}(s16)((s32)${x} / ${y} - ((s32)${x} % ${y} != 0 && ${differ})))`;
         }
-        return `(${x} = ${a}, ${y} = ${b}, ${x} = (s16)((s32)${x} % ${y}), (s16)(${x} != 0 && ${differ} ? ${x} + ${y} : ${x}))`;
+        return `(${x} = ${a}, ${y} = ${b}, ${guard}(${x} = (s16)((s32)${x} % ${y}), (s16)(${x} != 0 && ${differ} ? ${x} + ${y} : ${x})))`;
       }
-      // & | ~ need no care. Shifts run on unsigned 32 bit values: shifting a
-      // negative value left is undefined in C, and so is a count of 16 or more
-      // where int has 16 bits. Only the low 16 bits are kept, which match Lua's
-      // 64 bit shifts for counts below 32 (>> is logical in Lua, and the bits
-      // above the sign extension are ones either way).
+      // & | ~ need no care. Shifts follow Lua: 64 bit logical shifts (only the
+      // low 16 bits are kept), a negative count shifts the other way, a count of
+      // 64 or more gives 0. They run on unsigned values: shifting a negative value
+      // left, or by the type's width or more, is undefined in C.
       bitwise(op, a, b) {
-        if (op === "<<" || op === ">>") return `(s16)((unsigned long)(s32)${a} ${op} ${b})`;
-        return `(s16)(${a} ${BITWISE[op]} ${b})`;
+        if (op !== "<<" && op !== ">>") return `(s16)(${a} ${BITWISE[op]} ${b})`;
+        const wide = "(unsigned long long)(long long)";
+        const other = op === "<<" ? ">>" : "<<";
+        if (/^-?\d+$/.test(b)) {
+          let n2 = Number(b);
+          let dir = op;
+          if (n2 < 0) {
+            n2 = -n2;
+            dir = other;
+          }
+          if (n2 >= 64 || dir === "<<" && n2 >= 16) return /^-?\w+$/.test(a) ? "0" : `(s16)(0 * (s32)${a})`;
+          if (n2 <= 16) return `(s16)((unsigned long)(s32)${a} ${dir} ${n2})`;
+          return `(s16)(${wide}${a} >> ${n2})`;
+        }
+        const x = this.temp();
+        const n = this.temp();
+        return `(${x} = ${a}, ${n} = ${b}, (s16)(${n} <= -64 || ${n} >= 64 ? 0 : ${n} >= 0 ? ${wide}${x} ${op} ${n} : ${wide}${x} ${other} -${n}))`;
       }
       need(node, r, type) {
         if (r.type === type) return true;
@@ -3018,7 +3152,7 @@ var require_emitter = __commonJS({
           return r.code;
         });
         if (args.some((a) => a === null)) return null;
-        const setup = (binding.once || []).filter((i) => !/^\w+$/.test(args[i])).map((i) => {
+        const setup = (binding.once || []).filter((i) => !/^-?\w+$/.test(args[i])).map((i) => {
           const t = this.temp();
           const assign = `${t} = ${args[i]}`;
           args[i] = t;
@@ -3098,14 +3232,15 @@ var require_bindings = __commonJS({
         returns: "void"
       },
       // Math: macros from modules/TBCE_Math.h (always available). They evaluate
-      // arguments more than once, harmless today since no bound function with side
-      // effects returns a value. Same names and results as Lua's math library for
+      // arguments more than once, so arguments that are not a plain name or
+      // number go through temporaries (once): math.random or a user C function
+      // would run twice. Same names and results as Lua's math library for
       // in-range integers (Lua wraps at 64 bits, C at 16: math.abs(-32768) wraps).
-      "math.abs": { format: "(s16)TBCE_Abs($1)", params: ["num"], returns: "num" },
-      "math.min": { format: "(s16)TBCE_Min($1, $2)", params: ["num", "num"], returns: "num" },
-      "math.max": { format: "(s16)TBCE_Max($1, $2)", params: ["num", "num"], returns: "num" },
+      "math.abs": { format: "(s16)TBCE_Abs($1)", params: ["num"], returns: "num", once: [0] },
+      "math.min": { format: "(s16)TBCE_Min($1, $2)", params: ["num", "num"], returns: "num", once: [0, 1] },
+      "math.max": { format: "(s16)TBCE_Max($1, $2)", params: ["num", "num"], returns: "num", once: [0, 1] },
       // Not in Lua: TBCE_Clamp(value, min, max).
-      "math.clamp": { format: "(s16)TBCE_Clamp($1, $2, $3)", params: ["num", "num", "num"], returns: "num" },
+      "math.clamp": { format: "(s16)TBCE_Clamp($1, $2, $3)", params: ["num", "num", "num"], returns: "num", once: [0, 1, 2] },
       // math.random(min, max): inclusive, like Lua. Only the two argument form.
       // TBCE_RandomRange uses its first argument twice in one expression.
       "math.random": { format: "(s16)TBCE_RandomRange($1, $2)", params: ["int", "int"], returns: "int", once: [0] },
@@ -3321,46 +3456,6 @@ var require_bindings = __commonJS({
   }
 });
 
-// src/cdecl.js
-var require_cdecl = __commonJS({
-  "src/cdecl.js"(exports2, module2) {
-    var TYPES = { s16: "int", int: "int", bool: "bool", ff16: "fix" };
-    var CTYPES = { int: "s16", bool: "bool", fix: "ff16" };
-    var LINE = /^\s*--\s*@c\s+(.*?)\s*;?\s*$/;
-    var PROTO = /^(\w+)\s+([A-Za-z_]\w*)\s*\(([^)]*)\)$/;
-    function extractDecls(code) {
-      const bindings = {};
-      const errors = [];
-      code.split("\n").forEach((text, idx) => {
-        const m = LINE.exec(text);
-        if (!m) return;
-        const line = idx + 1;
-        const p = PROTO.exec(m[1]);
-        if (!p) return errors.push({ line, message: `bad C declaration '${m[1]}' (expected: --@c type name(type arg, ...))` });
-        const [, retName, name, rawParams] = p;
-        const returns = retName === "void" ? "void" : TYPES[retName];
-        if (!returns) return errors.push({ line, message: `unsupported return type '${retName}' (void, s16, int, bool, ff16)` });
-        const params = [];
-        const list = rawParams.trim();
-        if (list && list !== "void") {
-          for (const part of list.split(",")) {
-            const tm = /^\s*(\w+)(?:\s+[A-Za-z_]\w*)?\s*$/.exec(part);
-            const t = tm && TYPES[tm[1]];
-            if (!t) return errors.push({ line, message: `unsupported parameter '${part.trim()}' (s16, int, bool, ff16)` });
-            params.push(t);
-          }
-        }
-        if (bindings[name]) return errors.push({ line, message: `'${name}' declared twice` });
-        const ctypes = params.map((t) => CTYPES[t]).join(", ") || "void";
-        const cret = returns === "void" ? "void" : CTYPES[returns];
-        bindings[name] = { c: name, params, returns, prototype: `extern ${cret} ${name}(${ctypes});` };
-      });
-      return { bindings, errors };
-    }
-    module2.exports = { extractDecls };
-  }
-});
-
 // src/transpile.js
 var require_transpile = __commonJS({
   "src/transpile.js"(exports2, module2) {
@@ -3423,7 +3518,18 @@ var require_varFields = __commonJS({
       defaultValue: "LAST_VARIABLE",
       width: "50%"
     }));
-    var resolver = (input, variableAccess) => (name) => VAR_SLOTS.includes(name) && input[name] ? variableAccess(input[name]) : null;
+    var resolver = (input, variableAccess, used) => (name) => {
+      if (!VAR_SLOTS.includes(name) || !input[name]) return null;
+      if (used) used.add(name);
+      return variableAccess(input[name]);
+    };
+    var sharedSlotWarnings = (input, used) => {
+      const byVar = /* @__PURE__ */ new Map();
+      for (const name of VAR_SLOTS) {
+        if (used.has(name)) byVar.set(input[name], [...byVar.get(input[name]) || [], name]);
+      }
+      return [...byVar.values()].filter((names) => names.length > 1).map((names) => `${names.join(", ")} are the same engine variable; pick a different variable for each`);
+    };
     var ACTOR_SLOTS = ["a1", "a2", "a3", "a4"];
     var actorFields = (lang) => ACTOR_SLOTS.map((key) => ({
       key,
@@ -3456,6 +3562,7 @@ var require_varFields = __commonJS({
       VAR_SLOTS,
       varFields,
       resolver,
+      sharedSlotWarnings,
       ACTOR_SLOTS,
       actorFields,
       actorResolver
@@ -3467,7 +3574,7 @@ var require_varFields = __commonJS({
 var require_luaEvent = __commonJS({
   "src/luaEvent.js"(exports2, module2) {
     var { transpile } = require_transpile();
-    var { varFields, resolver, actorFields, actorResolver, sceneFields, sceneResolver } = require_varFields();
+    var { varFields, resolver, sharedSlotWarnings, actorFields, actorResolver, sceneFields, sceneResolver } = require_varFields();
     function createLuaEvent2({ id, name, canWait }) {
       const fields = [
         ...varFields("Lua"),
@@ -3487,7 +3594,8 @@ var require_luaEvent = __commonJS({
         const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression, sceneSwitchUsingScriptValues, sceneRestart, actorMoveToScriptValues, cameraScrollToScriptValues, cameraShakeScriptValue, inputScriptSet, timerScriptSet } = helpers;
         const code = String(input.code || "").trimEnd();
         if (!code) return;
-        const globals = resolver(input, variableAccess);
+        const used = /* @__PURE__ */ new Set();
+        const globals = resolver(input, variableAccess, used);
         const actors = actorResolver(input, actorExpression);
         const result = transpile(code, { globals, actors, scenes: sceneResolver(input), labelPrefix: `${canWait ? "w" : "s"}${++compiled}_` });
         const suspended = result.waits > 0;
@@ -3498,6 +3606,7 @@ var require_luaEvent = __commonJS({
         for (const d of result.diagnostics) {
           warnings(`${name} line ${d.line}: ${d.message}`);
         }
+        for (const w of sharedSlotWarnings(input, used)) warnings(`${name}: ${w}`);
         if (!result.lines.length) return;
         for (const macro of result.requires || []) registerCDefine(macro.replace(/^TBCE_/, ""));
         const num = (value) => ({ type: "number", value });
@@ -3517,11 +3626,12 @@ var require_luaEvent = __commonJS({
           }
         };
         let handlers = 0;
+        const self = String(compiled).padStart(5, "0").slice(-5);
         const handlerScript = (code2) => [
           {
             command: "PLUGIN_LUA_SCRIPT_ASYNC",
             args: { ...input, code: code2 },
-            id: `00000000-0000-4000-8000-${String(++handlers).padStart(12, "0")}`
+            id: `00000000-0000-4000-8000-${canWait ? 1 : 0}${self}${String(++handlers).padStart(6, "0")}`
           }
         ];
         cmnt("Lua Script");

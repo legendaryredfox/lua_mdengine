@@ -38,7 +38,8 @@ numbers, never wrong C.
 - `local function f(a, b) ... return x end`: int parameters, no function values. Each call expands the body in place. A function that calls itself becomes a loop with its own stack of 32 calls; a call deeper than that is skipped and gives 0 (false).
 - `wait(60)` (frames, integer literal) or `wait_seconds(0.5)` in the "can wait" event, inside `if` and loops too. Locals become static in a script that waits, so instances of the same script share them.
 - Not supported: strings, tables, closures that escape, metatables, coroutines, `goto`, varargs, `^`, floats beyond fixed point.
-- `//` and `%` use Lua floor semantics. `+ - *` and bit operations wrap at 16 bits.
+- `//` and `%` use Lua floor semantics. `+ - *` and bit operations wrap at 16 bits. Shifts follow Lua (a negative count shifts the other way, 64 or more gives 0).
+- Division by zero cannot crash the console: `//` and `%` by zero give 0, `/` by zero gives the largest fixed point value of the dividend's sign (0 for 0 / 0). A literal 0 divisor is a build error.
 
 Handlers run as their own scripts: `on_input(1, BTN_A, function() ... end)` and
 `on_timer(1, 120, function() ... end)`. The function body cannot see locals of
@@ -53,7 +54,11 @@ Calls into the engine are listed in [docs/LUA-API.md](docs/LUA-API.md)
 v1 = limit(v1, 100)
 ```
 
-put the body in a plugin's `engine/src/plugins/*.c`.
+put the body in a plugin's `engine/src/plugins/*.c`. Handlers can call it too. The names
+`wait`, `wait_seconds` and C keywords are refused.
+
+If two variable slots a script uses point at the same engine variable, the build
+warns: a new event starts with every slot on the same variable.
 
 ## Develop
 

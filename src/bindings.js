@@ -51,14 +51,15 @@ const bindings = {
   },
 
   // Math: macros from modules/TBCE_Math.h (always available). They evaluate
-  // arguments more than once, harmless today since no bound function with side
-  // effects returns a value. Same names and results as Lua's math library for
+  // arguments more than once, so arguments that are not a plain name or
+  // number go through temporaries (once): math.random or a user C function
+  // would run twice. Same names and results as Lua's math library for
   // in-range integers (Lua wraps at 64 bits, C at 16: math.abs(-32768) wraps).
-  "math.abs": { format: "(s16)TBCE_Abs($1)", params: ["num"], returns: "num" },
-  "math.min": { format: "(s16)TBCE_Min($1, $2)", params: ["num", "num"], returns: "num" },
-  "math.max": { format: "(s16)TBCE_Max($1, $2)", params: ["num", "num"], returns: "num" },
+  "math.abs": { format: "(s16)TBCE_Abs($1)", params: ["num"], returns: "num", once: [0] },
+  "math.min": { format: "(s16)TBCE_Min($1, $2)", params: ["num", "num"], returns: "num", once: [0, 1] },
+  "math.max": { format: "(s16)TBCE_Max($1, $2)", params: ["num", "num"], returns: "num", once: [0, 1] },
   // Not in Lua: TBCE_Clamp(value, min, max).
-  "math.clamp": { format: "(s16)TBCE_Clamp($1, $2, $3)", params: ["num", "num", "num"], returns: "num" },
+  "math.clamp": { format: "(s16)TBCE_Clamp($1, $2, $3)", params: ["num", "num", "num"], returns: "num", once: [0, 1, 2] },
   // math.random(min, max): inclusive, like Lua. Only the two argument form.
   // TBCE_RandomRange uses its first argument twice in one expression.
   "math.random": { format: "(s16)TBCE_RandomRange($1, $2)", params: ["int", "int"], returns: "int", once: [0] },

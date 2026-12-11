@@ -1,5 +1,5 @@
 const { transpile } = require("./transpile");
-const { varFields, resolver, actorFields, actorResolver, sceneFields, sceneResolver } = require("./varFields");
+const { varFields, resolver, sharedSlotWarnings, actorFields, actorResolver, sceneFields, sceneResolver } = require("./varFields");
 
 // Builds a Lua Script event. canWait events are marked asyncEvent so the
 // engine compiles the surrounding script as a resumable callback; only those
@@ -29,7 +29,8 @@ function createLuaEvent({ id, name, canWait }) {
     const code = String(input.code || "").trimEnd();
     if (!code) return;
 
-    const globals = resolver(input, variableAccess);
+    const used = new Set();
+    const globals = resolver(input, variableAccess, used);
     const actors = actorResolver(input, actorExpression);
     const result = transpile(code, { globals, actors, scenes: sceneResolver(input), labelPrefix: `${canWait ? "w" : "s"}${++compiled}_` });
     const suspended = result.waits > 0;
@@ -41,6 +42,7 @@ function createLuaEvent({ id, name, canWait }) {
     for (const d of result.diagnostics) {
       warnings(`${name} line ${d.line}: ${d.message}`);
     }
+    for (const w of sharedSlotWarnings(input, used)) warnings(`${name}: ${w}`);
     if (!result.lines.length) return;
 
     // Turn on the engine modules the script uses (registerCDefine adds the
@@ -67,12 +69,15 @@ function createLuaEvent({ id, name, canWait }) {
 
     // A handler body becomes a sub-script made of one async Lua event that
     // carries the same pickers, so the engine compiles it through this file again.
+    // Ids differ across events, both bundles and nesting levels: event kind,
+    // this compile's number, handler number.
     let handlers = 0;
+    const self = String(compiled).padStart(5, "0").slice(-5);
     const handlerScript = (code) => [
       {
         command: "PLUGIN_LUA_SCRIPT_ASYNC",
         args: { ...input, code },
-        id: `00000000-0000-4000-8000-${String(++handlers).padStart(12, "0")}`,
+        id: `00000000-0000-4000-8000-${canWait ? 1 : 0}${self}${String(++handlers).padStart(6, "0")}`,
       },
     ];
 

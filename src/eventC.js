@@ -1,5 +1,5 @@
 const { substituteVars } = require("./cvars");
-const { varFields, resolver } = require("./varFields");
+const { varFields, resolver, sharedSlotWarnings } = require("./varFields");
 const { usedModules } = require("./cmodules");
 
 const id = "PLUGIN_C_SCRIPT";
@@ -25,10 +25,12 @@ const compile = (input, helpers) => {
   const source = String(input.code || "").trimEnd();
   if (!source) return;
 
-  const { code, unresolved } = substituteVars(source, resolver(input, variableAccess));
+  const used = new Set();
+  const { code, unresolved } = substituteVars(source, resolver(input, variableAccess, used));
   for (const v of unresolved) {
     warnings(`C Script: '${v}' is used but no variable is picked for it`);
   }
+  for (const w of sharedSlotWarnings(input, used)) warnings(`C Script: ${w}`);
 
   // Switch on the engine modules the snippet calls into.
   for (const define of usedModules(code)) registerCDefine(define);

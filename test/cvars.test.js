@@ -62,3 +62,20 @@ test("C event registers the modules it uses", () => {
   compile({ code: "TBCE_CameraReset();" }, helpers);
   assert.deepStrictEqual(out, ["NEEDS_CAMERA"]);
 });
+
+test("usedModules turns physics on for actor velocity and acceleration", () => {
+  const { usedModules } = require("../src/cmodules");
+  assert.deepStrictEqual(usedModules("TBCE_ActorSetVelocityX(a, 60);"), ["NEEDS_PHYSICS"]);
+  assert.deepStrictEqual(usedModules("s16 v = TBCE_ActorGetAccelerationY(a);"), ["NEEDS_PHYSICS"]);
+});
+
+test("slots that share an engine variable are reported", () => {
+  const { compile } = require("../src/eventC");
+  const warns = [];
+  const helpers = {
+    cmnt: () => {}, startLine: () => {}, endLine: () => {}, emitStmt: () => {}, stmtRaw: (s) => s,
+    warnings: (m) => warns.push(m), variableAccess: (id) => `V[${id}]`, registerCDefine: () => {},
+  };
+  compile({ code: "v2 = v1 + 1;", v1: "4", v2: "4", v3: "4" }, helpers);
+  assert.deepStrictEqual(warns, ["C Script: v1, v2 are the same engine variable; pick a different variable for each"]);
+});

@@ -15,8 +15,25 @@ const varFields = (lang) =>
   }));
 
 // Resolver for transpile()/substituteVars(): name -> C lvalue, or null.
-const resolver = (input, variableAccess) => (name) =>
-  VAR_SLOTS.includes(name) && input[name] ? variableAccess(input[name]) : null;
+// used (optional Set) collects the slots that resolved.
+const resolver = (input, variableAccess, used) => (name) => {
+  if (!VAR_SLOTS.includes(name) || !input[name]) return null;
+  if (used) used.add(name);
+  return variableAccess(input[name]);
+};
+
+// Warnings for used slots that point at the same engine variable. A new event
+// starts with every slot on one variable (the editor fills LAST_VARIABLE with
+// a single id), so this is usually a slot nobody picked.
+const sharedSlotWarnings = (input, used) => {
+  const byVar = new Map();
+  for (const name of VAR_SLOTS) {
+    if (used.has(name)) byVar.set(input[name], [...(byVar.get(input[name]) || []), name]);
+  }
+  return [...byVar.values()]
+    .filter((names) => names.length > 1)
+    .map((names) => `${names.join(", ")} are the same engine variable; pick a different variable for each`);
+};
 
 // Actor handles: `self` is the script owner, a1..a4 are pickers.
 const ACTOR_SLOTS = ["a1", "a2", "a3", "a4"];
@@ -57,4 +74,4 @@ const sceneFields = (lang) => [
 const sceneResolver = (input) => (name) => name === "s1" && !!input.sceneId;
 
 module.exports = {
-  SCENE_SLOTS, sceneFields, sceneResolver, VAR_SLOTS, varFields, resolver, ACTOR_SLOTS, actorFields, actorResolver };
+  SCENE_SLOTS, sceneFields, sceneResolver, VAR_SLOTS, varFields, resolver, sharedSlotWarnings, ACTOR_SLOTS, actorFields, actorResolver };

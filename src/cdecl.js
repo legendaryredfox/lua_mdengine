@@ -10,6 +10,20 @@ const CTYPES = { int: "s16", bool: "bool", fix: "ff16" };
 const LINE = /^\s*--\s*@c\s+(.*?)\s*;?\s*$/;
 const PROTO = /^(\w+)\s+([A-Za-z_]\w*)\s*\(([^)]*)\)$/;
 
+// Names a declaration cannot take: C keywords (and stdbool's macros) give
+// broken C, wait and wait_seconds are always the engine wait.
+const RESERVED = new Set([
+  "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum",
+  "extern", "float", "for", "goto", "if", "inline", "int", "long", "register", "restrict", "return",
+  "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned", "void",
+  "volatile", "while", "bool", "true", "false", "wait", "wait_seconds",
+]);
+
+// The directive lines of a script, to hand on to a handler's own script.
+function directiveLines(code) {
+  return code.split("\n").filter((text) => LINE.test(text));
+}
+
 // Returns { bindings: { name: binding }, errors: [{ line, message }] }.
 function extractDecls(code) {
   const bindings = {};
@@ -21,6 +35,7 @@ function extractDecls(code) {
     const p = PROTO.exec(m[1]);
     if (!p) return errors.push({ line, message: `bad C declaration '${m[1]}' (expected: --@c type name(type arg, ...))` });
     const [, retName, name, rawParams] = p;
+    if (RESERVED.has(name)) return errors.push({ line, message: `'${name}' cannot be the name of a C function here` });
     const returns = retName === "void" ? "void" : TYPES[retName];
     if (!returns) return errors.push({ line, message: `unsupported return type '${retName}' (void, s16, int, bool, ff16)` });
     const params = [];
@@ -41,4 +56,4 @@ function extractDecls(code) {
   return { bindings, errors };
 }
 
-module.exports = { extractDecls };
+module.exports = { extractDecls, directiveLines };

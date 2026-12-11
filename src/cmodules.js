@@ -13,6 +13,12 @@ const PREFIXES = [
   ["TBCE_Pathfind", "NEEDS_PATHFINDING"],
   ["TBCE_Array", "NEEDS_ARRAYS"],
   ["TBCE_Physics", "NEEDS_PHYSICS"],
+  // Actor fields that only exist with physics (TBCE_Actor.h).
+  ["TBCE_ActorGetVelocity", "NEEDS_PHYSICS"],
+  ["TBCE_ActorSetVelocity", "NEEDS_PHYSICS"],
+  ["TBCE_ActorInvertVelocity", "NEEDS_PHYSICS"],
+  ["TBCE_ActorGetAcceleration", "NEEDS_PHYSICS"],
+  ["TBCE_ActorSetAcceleration", "NEEDS_PHYSICS"],
   ["TBCE_PaletteCycle", "NEEDS_PALETTE_CYCLE"],
   ["TBCE_LineWave", "NEEDS_LINE_WAVE"],
 ];

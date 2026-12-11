@@ -305,6 +305,26 @@ const programs = {
     local f = neg + 0.5
     log(math.floor(f))
     log(math.floor(neg / 2))`,
+  shifts_compare: `
+    local x = -1000
+    local counts = 0
+    for n = -70, 70, 7 do
+      log((x << n) & 255)
+      log((x >> n) & 255)
+      counts = counts + 1
+    end
+    log(counts)
+    log((x >> 20) & 4095)
+    log((x << -3) & 255)
+    local big = 200
+    if big > 0.5 then log(1) end
+    if big >= 127.5 then log(2) end
+    local f = 0.25
+    if f < 300 then log(3) end
+    if -300 < f then log(4) end
+    if big * 2 > f then log(5) end
+    local m = 0x1E
+    log(m + 0xE0)`,
   nested: `
     local total = 0
     for i = 1, 4 do

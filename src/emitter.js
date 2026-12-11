@@ -60,7 +60,10 @@ const MAX_DEPTH = 32;
 // Values that fit a scratch s16.
 const SCALAR = new Set(["int", "bool", "fix"]);
 
-const isFloatRaw = (raw) => /[.eE]/.test(raw.replace(/^0[xX]/, ""));
+// E is a hex digit: hex floats are told by "." or a "p" exponent.
+const { directiveLines } = require("./cdecl");
+
+const isFloatRaw = (raw) => (/^0[xX]/.test(raw) ? /[.pP]/.test(raw) : /[.eE]/.test(raw));
 
 const ARITH = { "+": "+", "-": "-", "*": "*" };
 const COMPARE = { "<": "<", "<=": "<=", ">": ">", ">=": ">=", "==": "==", "~=": "!=" };
@@ -207,8 +210,11 @@ class Emitter {
     }
     const body = node.body;
     if (!body.length) return "";
-    const text = this.source.slice(body[0].range[0], body[body.length - 1].range[1]);
-    const first = body[0].loc.start.line;
+    // The handler is its own script: it carries the --@c declarations along.
+    const decls = directiveLines(this.source);
+    const head = decls.length ? decls.join("\n") + "\n" : "";
+    const text = head + this.source.slice(body[0].range[0], body[body.length - 1].range[1]);
+    const first = body[0].loc.start.line - decls.length;
     for (const d of this.validateBody(text)) {
       this.diagnostics.push({ ...d, line: (d.line || 1) + first - 1, message: `in ${what} handler: ${d.message}` });
     }
@@ -256,7 +262,8 @@ class Emitter {
       return this.error(s, "wait_seconds() takes one number literal, 0..60 seconds (e.g. 0.5)");
     }
     this.waits++;
-    this.out(`${WAIT_MARK}${num.value}s`);
+    // Plain decimal: String(1e-7) would be "1e-7", which the event does not read.
+    this.out(`${WAIT_MARK}${Number(num.value.toFixed(4))}s`);
   }
 
   statements(list) {
@@ -563,7 +570,10 @@ class Emitter {
   inlineCall(e, fn, args, discard) {
     const type = fn.ret || "void";
     if (++this.inlined > MAX_INLINE) {
-      this.error(e, `too many local function calls (each one is expanded in place, limit ${MAX_INLINE})`);
+      if (!this.inlineLimit) {
+        this.error(e, `too many local function calls (each one is expanded in place, limit ${MAX_INLINE})`);
+        this.inlineLimit = this.diagnostics[this.diagnostics.length - 1];
+      }
       return null;
     }
     const result = type === "void" || discard ? "" : this.temp();
@@ -575,6 +585,8 @@ class Emitter {
       this.inlineBody(fn, site, args);
     }
     this.diagnostics.length = reported;
+    // The limit error may come from a call nested in this one: keep it.
+    if (this.inlineLimit && !this.diagnostics.includes(this.inlineLimit)) this.diagnostics.push(this.inlineLimit);
     return { code: result, type, name: fn.name };
   }
 
@@ -960,7 +972,12 @@ class Emitter {
     }
     if (op === "//" || op === "%") {
       if (!this.need(e.left, l, "int") || !this.need(e.right, r, "int")) return bad();
-      return { code: this.floorOp(op, l.code, r.code), type: "int" };
+      const code = this.floorOp(op, l.code, r.code);
+      if (!code) {
+        this.error(e, op === "%" ? "modulo by zero" : "division by zero");
+        return bad();
+      }
+      return { code, type: "int" };
     }
     if (COMPARE[op]) {
       if (l.type !== r.type) {
@@ -991,9 +1008,22 @@ class Emitter {
     const lf = l.type === "fix";
     const rf = r.type === "fix";
     if (COMPARE[op]) {
-      const a = this.toFix(l);
-      const b = this.toFix(r);
-      return { code: `(${a.code} ${COMPARE[op]} ${b.code})`, type: "bool" };
+      // The int side is widened in 32 bits: as an 8.8 s16 it would wrap
+      // outside -128..127 (200 > 0.5 would be false).
+      const lit = (v) => v.type === "int" && /^-?\d+$/.test(v.code);
+      const over = (v) => lit(v) && (Number(v.code) * 256 > FIX_MAX || Number(v.code) * 256 < FIX_MIN);
+      if (over(l) || over(r)) {
+        // A literal out of the fixed point range: the result is known, and
+        // clang rejects the comparison as always true or always false.
+        const [fixSide, n, flip] = over(r) ? [l, Number(r.code), false] : [r, Number(l.code), true];
+        const fixLess = n > 0; // the fixed point side is the smaller one
+        const lessOp = flip ? { "<": ">", "<=": ">=", ">": "<", ">=": "<=" }[op] || op : op;
+        const value = { "<": fixLess, "<=": fixLess, ">": !fixLess, ">=": !fixLess, "==": false, "~=": true }[lessOp];
+        const keep = /^-?\w+$/.test(fixSide.code) ? "" : `(void)(${fixSide.code}), `;
+        return { code: keep ? `(${keep}${value ? 1 : 0})` : value ? "1" : "0", type: "bool" };
+      }
+      const wide = (v) => (v.type === "fix" ? v.code : lit(v) ? this.toFix(v).code : `(s32)${v.code} * ${1 << FIX_SHIFT}`);
+      return { code: `(${wide(l)} ${COMPARE[op]} ${wide(r)})`, type: "bool" };
     }
     if (op === "+" || op === "-") {
       const a = this.toFix(l);
@@ -1006,9 +1036,23 @@ class Emitter {
       return { code: `(s16)((s32)${l.code} * ${r.code})`, type: "fix" };
     }
     // "/": result raw = (l / r) * 256, computed in 32 bits.
-    if (lf && !rf) return { code: `(s16)((s32)${l.code} / ${r.code})`, type: "fix" };
-    const scale = !lf && rf ? 1 << (2 * FIX_SHIFT) : 1 << FIX_SHIFT;
-    return { code: `(s16)((s32)${l.code} * ${scale} / ${r.code})`, type: "fix" };
+    const scale = lf && !rf ? 1 : !lf && rf ? 1 << (2 * FIX_SHIFT) : 1 << FIX_SHIFT;
+    const mul = scale === 1 ? "" : ` * ${scale}`;
+    if (/^-?\d+$/.test(r.code)) {
+      if (Number(r.code) === 0) {
+        this.error(e, "division by zero");
+        return bad();
+      }
+      return { code: `(s16)((s32)${l.code}${mul} / ${r.code})`, type: "fix" };
+    }
+    // A zero divisor would trap on the 68000. Lua gives inf, -inf or nan:
+    // saturate instead (0 for 0 / 0).
+    const x = this.temp();
+    const y = this.temp();
+    return {
+      code: `(${x} = ${l.code}, ${y} = ${r.code}, ${y} != 0 ? (s16)((s32)${x}${mul} / ${y}) : ${x} > 0 ? ${FIX_MAX} : ${x} < 0 ? ${FIX_MIN} : 0)`,
+      type: "fix",
+    };
   }
 
   logical(e) {
@@ -1033,24 +1077,42 @@ class Emitter {
   // consoles' compilers accept it). Operands go through temporaries because
   // they may have side effects and are used more than once.
   floorOp(op, a, b) {
+    if (/^-?\d+$/.test(b) && Number(b) === 0) return null;
     const x = this.temp();
     const y = this.temp();
     const differ = `(${x} < 0) != (${y} < 0)`;
+    // A zero divisor would trap on the 68000 (Lua raises an error): gives 0.
+    const guard = /^-?\d+$/.test(b) ? "" : `${y} == 0 ? 0 : `;
     // In 32 bits: -32768 / -1 overflows a 16 bit int.
     if (op === "//") {
-      return `(${x} = ${a}, ${y} = ${b}, (s16)((s32)${x} / ${y} - ((s32)${x} % ${y} != 0 && ${differ})))`;
+      return `(${x} = ${a}, ${y} = ${b}, ${guard}(s16)((s32)${x} / ${y} - ((s32)${x} % ${y} != 0 && ${differ})))`;
     }
-    return `(${x} = ${a}, ${y} = ${b}, ${x} = (s16)((s32)${x} % ${y}), (s16)(${x} != 0 && ${differ} ? ${x} + ${y} : ${x}))`;
+    return `(${x} = ${a}, ${y} = ${b}, ${guard}(${x} = (s16)((s32)${x} % ${y}), (s16)(${x} != 0 && ${differ} ? ${x} + ${y} : ${x})))`;
   }
 
-  // & | ~ need no care. Shifts run on unsigned 32 bit values: shifting a
-  // negative value left is undefined in C, and so is a count of 16 or more
-  // where int has 16 bits. Only the low 16 bits are kept, which match Lua's
-  // 64 bit shifts for counts below 32 (>> is logical in Lua, and the bits
-  // above the sign extension are ones either way).
+  // & | ~ need no care. Shifts follow Lua: 64 bit logical shifts (only the
+  // low 16 bits are kept), a negative count shifts the other way, a count of
+  // 64 or more gives 0. They run on unsigned values: shifting a negative value
+  // left, or by the type's width or more, is undefined in C.
   bitwise(op, a, b) {
-    if (op === "<<" || op === ">>") return `(s16)((unsigned long)(s32)${a} ${op} ${b})`;
-    return `(s16)(${a} ${BITWISE[op]} ${b})`;
+    if (op !== "<<" && op !== ">>") return `(s16)(${a} ${BITWISE[op]} ${b})`;
+    const wide = "(unsigned long long)(long long)";
+    const other = op === "<<" ? ">>" : "<<";
+    if (/^-?\d+$/.test(b)) {
+      let n = Number(b);
+      let dir = op;
+      if (n < 0) {
+        n = -n;
+        dir = other;
+      }
+      if (n >= 64 || (dir === "<<" && n >= 16)) return /^-?\w+$/.test(a) ? "0" : `(s16)(0 * (s32)${a})`;
+      // Up to 16 the low 16 bits only need 32: unsigned long is enough.
+      if (n <= 16) return `(s16)((unsigned long)(s32)${a} ${dir} ${n})`;
+      return `(s16)(${wide}${a} >> ${n})`;
+    }
+    const x = this.temp();
+    const n = this.temp();
+    return `(${x} = ${a}, ${n} = ${b}, (s16)(${n} <= -64 || ${n} >= 64 ? 0 : ${n} >= 0 ? ${wide}${x} ${op} ${n} : ${wide}${x} ${other} -${n}))`;
   }
 
   need(node, r, type) {
@@ -1150,7 +1212,7 @@ class Emitter {
     if (args.some((a) => a === null)) return null;
     // Arguments the C macro uses twice in one expression: evaluate them once.
     const setup = (binding.once || [])
-      .filter((i) => !/^\w+$/.test(args[i]))
+      .filter((i) => !/^-?\w+$/.test(args[i]))
       .map((i) => {
         const t = this.temp();
         const assign = `${t} = ${args[i]}`;
