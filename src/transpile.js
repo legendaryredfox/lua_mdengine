@@ -34,6 +34,7 @@ function transpile(code, opts = {}) {
     scenes: opts.scenes,
     constants,
     prefix: opts.prefix,
+    labelPrefix: opts.labelPrefix,
     source: code,
     // Handler bodies (on_input(...)) are separate scripts: check them with the
     // same rules now so errors show up with the outer script's line numbers.

@@ -19,6 +19,10 @@ function createLuaEvent({ id, name, canWait }) {
     },
   ];
 
+  // Events compiled so far, to keep C labels distinct inside one script. The
+  // two Lua events are separate bundles with separate counters.
+  let compiled = 0;
+
   const compile = (input, helpers) => {
     const { cmnt, startLine, endLine, emitStmt, stmtRaw, warnings, variableAccess, registerCDefine, wait, actorExpression, sceneSwitchUsingScriptValues, sceneRestart, actorMoveToScriptValues, cameraScrollToScriptValues, cameraShakeScriptValue, inputScriptSet, timerScriptSet } = helpers;
 
@@ -27,7 +31,7 @@ function createLuaEvent({ id, name, canWait }) {
 
     const globals = resolver(input, variableAccess);
     const actors = actorResolver(input, actorExpression);
-    const result = transpile(code, { globals, actors, scenes: sceneResolver(input) });
+    const result = transpile(code, { globals, actors, scenes: sceneResolver(input), labelPrefix: `${canWait ? "w" : "s"}${++compiled}_` });
     const suspended = result.waits > 0;
     if (suspended && !canWait && result.lines.length) {
       warnings(`${name}: wait() needs the "Lua Script (can wait)" event`);

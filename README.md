@@ -35,7 +35,7 @@ numbers, never wrong C.
 - Types: `int` (16 bit, wraps), `fix` (8.8 fixed point: `1.5`, range ±127.99), `bool`. A local keeps the type of its first value.
 - Conditions must be real booleans (`if x ~= 0`), because Lua treats 0 as true.
 - `local`, assignment (also `a, b = b, a`), `if`/`elseif`/`else`, `while`, `repeat`, numeric `for`, `break`, `do ... end`.
-- `local function f(a, b) ... return x end`: int parameters, recursion allowed, no function values.
+- `local function f(a, b) ... return x end`: int parameters, no function values. Each call expands the body in place. A function that calls itself works on the Mega Drive only (it needs GCC).
 - `wait(60)` (frames, integer literal) or `wait_seconds(0.5)` in the "can wait" event, inside `if` and loops too. Locals become static in a script that waits, so instances of the same script share them.
 - Not supported: strings, tables, closures that escape, metatables, coroutines, `goto`, varargs, `^`, floats beyond fixed point.
 - `//` and `%` use Lua floor semantics. `+ - *` and bit operations wrap at 16 bits.

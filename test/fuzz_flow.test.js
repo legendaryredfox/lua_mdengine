@@ -50,6 +50,12 @@ class Gen {
     return this.readable().filter((v) => v.writable);
   }
   leaf() {
+    const fns = this.functions();
+    if (fns.length && rnd(6) === 0) {
+      const f = pick(fns);
+      const args = Array.from({ length: f.arity }, (_, k) => (f.small && k === 0 ? rnd(8) : rnd(50)));
+      return `${f.name}(${args.join(", ")})`;
+    }
     const vars = this.readable();
     if (vars.length && rnd(3)) return pick(vars).name;
     return String(rnd(10));
@@ -185,6 +191,19 @@ class Gen {
           this.emit(`local function ${name}(${params.join(", ")})`, depth);
           this.scopes.push(params.map((n) => ({ name: n, writable: false })));
           this.fnDepth++;
+          if (rnd(2)) {
+            this.emit(`if ${this.cond()} then return ${this.value()} end`, depth + 1);
+          }
+          const w = this.writable();
+          if (w.length && rnd(2)) {
+            const v = pick(w).name;
+            this.emit(`${v} = (${v} + ${params[0]}) % 50`, depth + 1);
+          }
+          if (rnd(3) === 0) {
+            this.emit(`for i = 1, ${1 + rnd(4)} do`, depth + 1);
+            this.emit(`if i == ${params[0]} % 4 then return ${this.value()} end`, depth + 2);
+            this.emit("end", depth + 1);
+          }
           this.emit(`return ${this.value()}`, depth + 1);
           this.fnDepth--;
           this.scopes.pop();

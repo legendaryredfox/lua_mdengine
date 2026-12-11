@@ -174,16 +174,17 @@ test("trig bindings", () => {
 
 test("local functions", () => {
   assert.deepStrictEqual(ok("local function inc(x) return x + 1 end\nlocal y = inc(2)"), [
-    "s16 inc_1(s16 x_2) {",
-    "  return (s16)(x_2 + 1);",
+    "s16 _t1;",
+    "{",
+    "  s16 x_2 = 2;",
+    "  _t1 = (s16)(x_2 + 1);",
     "}",
-    "s16 y_3 = inc_1(2);",
+    "s16 y_3 = _t1;",
   ]);
   assert.deepStrictEqual(ok("local function f() log(1) end\nf()"), [
-    "void f_1(void) {",
+    "{",
     "  TBCE_LogParam(\"%d\", 1);",
     "}",
-    "f_1();",
   ]);
 });
 
@@ -201,14 +202,14 @@ test("function errors", () => {
 
 test("fixed point", () => {
   assert.deepStrictEqual(ok("local f = 1.5\nlocal g = f * 2.5 + 1\nf = 3\nlocal h = -0.5"), [
-    "ff16 f_1 = 384;",
-    "ff16 g_2 = (s16)((s16)(((s32)f_1 * 640) >> 8) + 256);",
+    "s16 f_1 = 384;",
+    "s16 g_2 = (s16)((s16)(((s32)f_1 * 640) >> 8) + 256);",
     "f_1 = 768;",
-    "ff16 h_3 = -128;",
+    "s16 h_3 = -128;",
   ]);
   assert.deepStrictEqual(ok("local a = 7\nlocal q = a / 2"), [
     "s16 a_1 = 7;",
-    "ff16 q_2 = (s16)(((s32)a_1 << 8) / 2);",
+    "s16 q_2 = (s16)(((s32)a_1 << 8) / 2);",
   ]);
   fails("local f = 1.5\nlocal i = f // 2", /needs integers/);
 
@@ -274,11 +275,13 @@ test("wait becomes a marker line and locals become static", () => {
   assert.deepStrictEqual(r.diagnostics, []);
   assert.strictEqual(r.waits, 2);
   assert.deepStrictEqual(r.lines, [
-    "s16 f_1(s16 x_2) {",
-    "  return (s16)(x_2 + 1);",
+    "s16 _t1;",
+    "{",
+    "  s16 x_2 = 1;",
+    "  _t1 = (s16)(x_2 + 1);",
     "}",
     "static s16 n_3;",
-    "n_3 = f_1(1);",
+    "n_3 = _t1;",
     "//@wait 10",
     "n_3 = (s16)(n_3 + 1);",
     "//@wait 2",
@@ -507,4 +510,37 @@ test("// and % use standard C, no GCC statement expressions", () => {
 test("math.random evaluates its first argument once", () => {
   assert.ok(ok("local a = 7\nlog(math.random(a % 3, 9))").join("\n").includes("TBCE_RandomRange(_t3, 9)"));
   assert.ok(ok("log(math.random(1, 9))").join("\n").includes("TBCE_RandomRange(1, 9)"));
+});
+
+test("early return jumps to the end of the expanded body", () => {
+  assert.deepStrictEqual(ok("local function f(x) if x > 1 then return 5 end return x end\nlog(f(3))"), [
+    "s16 _t1;",
+    "{",
+    "  s16 x_2 = 3;",
+    "  if ((x_2 > 1)) {",
+    "    _t1 = 5;",
+    "    goto f_end_1;",
+    "  }",
+    "  _t1 = x_2;",
+    "}",
+    "f_end_1:;",
+    "TBCE_LogParam(\"%d\", _t1);",
+  ]);
+});
+
+test("labelPrefix keeps labels of several events apart", () => {
+  const lua = "local function f(x) if x > 1 then return 5 end return x end\nlog(f(3))";
+  assert.ok(transpile(lua, { labelPrefix: "s2_" }).lines.includes("f_end_s2_1:;"));
+});
+
+test("a recursive function stays nested and refuses non GCC compilers", () => {
+  const c = ok("local function f(x) if x < 1 then return 0 end return f(x - 1) end\nlog(f(3))").join("\n");
+  assert.match(c, /defined\(__clang__\)\n#error "Lua function 'f' calls itself/);
+  assert.match(c, /s16 f_1\(s16 x_2\) \{/);
+});
+
+test("expanding local functions is bounded", () => {
+  const lua = ["local function f0(x) return x + 1 end"];
+  for (let i = 1; i < 12; i++) lua.push(`local function f${i}(x) return f${i - 1}(x) + f${i - 1}(x) end`);
+  fails(lua.join("\n"), /too many local function calls/);
 });

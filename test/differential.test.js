@@ -134,6 +134,67 @@ const programs = {
     log(-7 % -2)
     log(6 // 3)
     log(6 % 3)`.replace("for _, a in ipairs({}) do end\n", ""),
+  inline_functions: `
+    local n = 0
+    local function bump(by)
+      n = n + by
+      return n
+    end
+    local function clampish(x, hi)
+      if x > hi then return hi end
+      for i = 1, 3 do
+        if x == i then
+          do return i * 100 end
+        end
+      end
+      while x < 0 do
+        x = x + 5
+        if x == 2 then return -1 end
+      end
+      return x
+    end
+    local function positive(x)
+      return bump(0) > x and x >= 0
+    end
+    local function nothing(x)
+      if x > 2 then log(x) return end
+      log(-x)
+    end
+    log(bump(1) + bump(2) * bump(3))
+    log(n + bump(4))
+    log((n + 0) + bump(4))
+    local a, b = n, bump(5)
+    log(a)
+    log(b)
+    log(clampish(clampish(50, 9), 7))
+    log(clampish(2, 9) + clampish(-8, 9) + clampish(-6, 9))
+    if bump(1) < 0 then log(1) elseif bump(1) < 0 then log(2) elseif bump(1) > 0 then log(n) else log(4) end
+    if n < 0 and bump(100) > 0 then log(5) end
+    if n > 0 or bump(100) > 0 then log(n) end
+    if not (n > 0 and bump(1) > 0 and bump(1) < 0) or positive(3) then log(n) end
+    while bump(1) < 40 do
+      if n % 2 == 0 then nothing(n % 7) end
+      if n > 35 then break end
+    end
+    repeat local k = bump(2) until k > 50 or positive(90)
+    log(n)
+    for i = bump(-40), bump(3), 1 do log(i) end
+    nothing(1)
+    local x = 1
+    local function outer(p)
+      local function inner(q) return q * 10 + x end
+      local x = 5
+      return inner(p) + x
+    end
+    local x = 2
+    log(outer(x))
+    bump(1)
+    log(n)
+    n, a = bump(1), n
+    log(n)
+    log(a)
+    local function half(v) return v / 2 end
+    log(math.floor(half(7) * 2 + half(3)))`,
   floordiv_nested: `
     local n = 0
     local function next(step)
@@ -204,6 +265,18 @@ for (const [name, lua] of Object.entries(programs)) {
     assert.strictEqual(cc.status, 0, cc.stderr + "\n" + fs.readFileSync(cFile, "utf8"));
     const actual = spawnSync(exe, { encoding: "utf8" });
     assert.strictEqual(actual.stdout, expected.stdout);
+
+    // Other consoles do not build with GCC: the C must be standard C99, except
+    // for recursive functions, which refuse to build there.
+    if (have("clang")) {
+      const strict = spawnSync("clang", ["-std=c99", "-pedantic-errors", "-o", exe, cFile], { encoding: "utf8" });
+      if (r.lines.some((l) => l.includes("calls itself"))) {
+        assert.match(strict.stderr, /calls itself, which needs GCC/);
+      } else {
+        assert.strictEqual(strict.status, 0, strict.stderr);
+        assert.strictEqual(spawnSync(exe, { encoding: "utf8" }).stdout, expected.stdout);
+      }
+    }
   });
 }
 

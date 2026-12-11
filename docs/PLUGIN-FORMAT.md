@@ -111,3 +111,13 @@ node tools/e2e.js script.lua v1=7 --build                                       
 The engine needs a running Steam client even headless (without it: "MD Engine couldn't reach Steam", no export). Start Steam first.
 
 `engine/engine.json` `version` should equal the engine version (1.1.1) or the export warns that the plugin is for an older engine.
+
+## Platform capabilities (probed on 1.1.1, 2026-12-11)
+
+Stock events carry `requiresCapability`; using one the console lacks stops the export ("is hidden for mde and cannot compile for this target"). A plugin cannot use this yet:
+
+- `requiresCapability` on a plugin event is ignored: an event asking for `mode7` exports for the Mega Drive without complaint. On a plugin field it does not change `input`.
+- `helpers` exposes no capability list. `scriptEventHandlers` includes the unsupported events, `hasCommand()` returned true for any name, and `compileEvents()` does not check.
+- `compileScript()` throws, but its arguments are not known and a failed call drops statements already emitted. Do not use it as a probe.
+
+So `palette.*` and `scroll.*` cannot warn early. On a console without them the C build fails on the missing function.

@@ -7,7 +7,7 @@ const INT_MAX = 32767;
 const FIX_MIN = INT_MIN;
 const FIX_MAX = INT_MAX;
 const FIX_SHIFT = 8; // ff16: 8.8 fixed point in an s16 (range -128..127.996, step 1/256)
-const CTYPE = { int: "s16", bool: "bool", fix: "ff16" };
+const CTYPE = { int: "s16", bool: "bool", fix: "s16" };
 
 // Marker line the event turns into the engine's wait helper call.
 const WAIT_MARK = "//@wait ";
@@ -35,6 +35,20 @@ function containsWait(_emitter, node) {
   return false;
 }
 
+// Does this AST subtree mention the identifier `name`?
+function mentions(node, name) {
+  if (Array.isArray(node)) return node.some((n) => mentions(n, name));
+  if (!node || typeof node !== "object") return false;
+  if (node.type === "Identifier" && node.name === name) return true;
+  if (node.type === "MemberExpression") return mentions(node.base, name);
+  return Object.keys(node).some((k) => k !== "loc" && k !== "range" && mentions(node[k], name));
+}
+
+// Limit on local function calls expanded in one script (see inlineCall).
+const MAX_INLINE = 500;
+// Values that fit a scratch s16.
+const SCALAR = new Set(["int", "bool", "fix"]);
+
 const isFloatRaw = (raw) => /[.eE]/.test(raw.replace(/^0[xX]/, ""));
 
 const ARITH = { "+": "+", "-": "-", "*": "*" };
@@ -61,6 +75,9 @@ class Emitter {
     // Unique C name suffix. opts.prefix keeps names distinct when several Lua
     // events share one C function (needed once locals become static).
     this.prefix = opts.prefix || "";
+    // C labels belong to the whole C function, not to a block: several Lua
+    // events in one script need distinct ones.
+    this.labelPrefix = opts.labelPrefix || "";
     // Suspend mode: the script has wait() calls. Each becomes a marker line
     // (WAIT_MARK + frames) that the event replaces with the engine's wait
     // helper; locals become static so they survive the callback returning.
@@ -74,6 +91,7 @@ class Emitter {
     // at its top by tempDecl().
     this.temps = [];
     this.tempUid = 0;
+    this.inlined = 0; // local function calls expanded so far
   }
 
   tag() {
@@ -259,7 +277,7 @@ class Emitter {
       return this.error(s, "local needs exactly one initial value per variable");
     }
     // Evaluate all initializers before declaring (Lua scoping).
-    const inits = s.init.map((e) => this.expr(e));
+    const inits = this.exprs(s.init);
     s.variables.forEach((v, i) => {
       const { code, type } = inits[i];
       if (!type) return;
@@ -311,7 +329,7 @@ class Emitter {
       return this.error(s, "assignment needs exactly one value per target");
     }
     const targets = s.variables.map((t) => this.target(t));
-    const values = s.init.map((e) => this.expr(e));
+    const values = this.exprs(s.init);
     if (targets.some((t) => !t) || values.some((v) => !v.type)) return;
     if (!targets.every((t, i) => this.storable(s, t, values[i]))) return;
     values.forEach((v, i) => (values[i] = this.coerce(v, targets[i].type)));
@@ -329,8 +347,10 @@ class Emitter {
     this.out("}");
   }
 
-  // local function f(a, b) ... end -> GCC nested function (direct calls only,
-  // so no trampolines). Parameters are ints. Return type comes from the first
+  // local function f(a, b) ... end. Standard C has no nested functions and the
+  // engine gives events no place for file scope code, so a call expands the
+  // body at the call site (inlineCall). Only a function that calls itself stays
+  // a GCC nested function. Parameters are ints. Return type comes from the first
   // `return`; a function that returns a value must end with `return`.
   functionDeclaration(s) {
     if (!s.isLocal || !s.identifier || s.identifier.type !== "Identifier") {
@@ -340,24 +360,45 @@ class Emitter {
       return this.error(s, "varargs are not supported");
     }
     const name = s.identifier.name;
-    const fn = { name, ret: undefined, done: false };
+    const fn = { name, node: s, ret: undefined, done: false, arity: s.parameters.length };
+    if (mentions(s.body, name)) return this.nestedFunction(s, fn);
+
+    fn.inline = true;
+    // What the body can see: names declared later must not leak in.
+    fn.scopes = this.scopes.map((m) => new Map(m));
+    // Emit once and throw the C away: finds the return type and reports errors
+    // even if the function is never called.
+    const saved = { lines: this.lines, uid: this.uid, temps: this.temps, tempUid: this.tempUid, inlined: this.inlined, waits: this.waits };
+    this.lines = [];
+    this.temps = [];
+    this.inlineBody(fn, { fn, label: "", result: "_" }, s.parameters.map(() => "0"));
+    Object.assign(this, saved);
+    this.checkReturns(s, fn);
+    fn.done = true;
+    this.scopes[this.scopes.length - 1].set(name, { cname: name, fn });
+  }
+
+  checkReturns(s, fn) {
+    const last = s.body[s.body.length - 1];
+    if (fn.ret && fn.ret !== "void" && (!last || last.type !== "ReturnStatement")) {
+      this.error(s, `function '${fn.name}' returns a value, so its last statement must be a return`);
+    }
+  }
+
+  nestedFunction(s, fn) {
     // Declared before the body so the function can call itself.
-    const entry = this.scopes[this.scopes.length - 1];
-    fn.cname = `${name}_${this.tag()}`;
-    entry.set(name, { cname: fn.cname, fn });
+    fn.cname = `${fn.name}_${this.tag()}`;
+    this.scopes[this.scopes.length - 1].set(fn.name, { cname: fn.cname, fn });
 
     const outer = { lines: this.lines, depth: this.depth, temps: this.temps };
     this.lines = [];
     this.temps = [];
     this.depth = outer.depth + 1;
     this.scopes.push(new Map());
-    this.fns.push(fn);
-    fn.params = s.parameters.map((p) => this.declare(p, p.name, "int"));
+    this.fns.push({ fn });
+    const cparams = s.parameters.map((p) => this.declare(p, p.name, "int"));
     this.statements(s.body);
-    const last = s.body[s.body.length - 1];
-    if (fn.ret && fn.ret !== "void" && (!last || last.type !== "ReturnStatement")) {
-      this.error(s, `function '${name}' returns a value, so its last statement must be a return`);
-    }
+    this.checkReturns(s, fn);
     this.fns.pop();
     this.scopes.pop();
     fn.done = true;
@@ -367,15 +408,53 @@ class Emitter {
     this.depth = outer.depth;
 
     const ret = CTYPE[fn.ret] || "void";
-    const params = fn.params.length ? fn.params.map((c) => `s16 ${c}`).join(", ") : "void";
+    const params = cparams.length ? cparams.map((c) => `s16 ${c}`).join(", ") : "void";
+    this.out("#if !defined(__GNUC__) || defined(__clang__)");
+    this.out(`#error "Lua function '${fn.name}' calls itself, which needs GCC"`);
+    this.out("#endif");
     this.out(`${ret} ${fn.cname}(${params}) {`);
     this.lines.push(...body);
     this.out("}");
   }
 
+  // Emit fn's body as a block. site: { fn, label, result, discard, jumped }.
+  inlineBody(fn, site, args) {
+    const s = fn.node;
+    const scopes = this.scopes;
+    this.scopes = [...fn.scopes, new Map()];
+    site.last = s.body[s.body.length - 1];
+    this.fns.push(site);
+    this.out("{");
+    this.depth++;
+    s.parameters.forEach((p, i) => this.out(`s16 ${this.declare(p, p.name, "int")} = ${args[i]};`));
+    this.statements(s.body);
+    this.depth--;
+    this.out("}");
+    this.fns.pop();
+    this.scopes = scopes;
+    // Target of the returns that are not the last statement.
+    if (site.jumped) this.out(`${site.label}:;`);
+  }
+
+  // Expand a call before the statement being built; its value is a temporary.
+  inlineCall(e, fn, args, discard) {
+    const type = fn.ret || "void";
+    if (++this.inlined > MAX_INLINE) {
+      this.error(e, `too many local function calls (each one is expanded in place, limit ${MAX_INLINE})`);
+      return null;
+    }
+    const result = type === "void" || discard ? "" : this.temp();
+    const site = { fn, discard, result, label: `${fn.name}_end_${this.labelPrefix}${this.tag()}`, inline: true };
+    const reported = this.diagnostics.length; // already reported at the declaration
+    this.inlineBody(fn, site, args);
+    this.diagnostics.length = reported;
+    return { code: result, type, name: fn.name };
+  }
+
   returnStatement(s) {
-    const fn = this.fns[this.fns.length - 1];
-    if (!fn) return this.error(s, "return is only supported inside a function");
+    const site = this.fns[this.fns.length - 1];
+    if (!site) return this.error(s, "return is only supported inside a function");
+    const fn = site.fn;
     if (s.arguments.length > 1) return this.error(s, "return takes at most one value");
     let type = "void";
     let code = "";
@@ -393,11 +472,17 @@ class Emitter {
     else if (fn.ret !== type) {
       return this.error(s, `function '${fn.name}' returns ${fn.ret} elsewhere, ${type} here`);
     }
-    this.out(`return${code};`);
+    if (!fn.inline) return this.out(`return${code};`);
+    if (code && !site.discard) this.out(`${site.result} =${code};`);
+    else if (!/^( -?\w+)?$/.test(code)) this.out(`(void)(${code.trim()});`);
+    if (s !== site.last) {
+      site.jumped = true;
+      this.out(`goto ${site.label};`);
+    }
   }
 
   callStatement(s) {
-    const r = this.call(s.expression);
+    const r = this.call(s.expression, true);
     if (!r) return;
     if (r.marker) return this.out(`${CALL_MARK}${JSON.stringify(r.marker)}`);
     // Engine module compiled out unless the project enables it: fail the C
@@ -408,7 +493,7 @@ class Emitter {
       this.out(`#error "${r.name}() needs ${r.requires}; enable that engine feature in the project"`);
       this.out("#endif");
     }
-    this.out(`${r.code};`);
+    if (r.code) this.out(`${r.code};`);
   }
 
   cond(node) {
@@ -424,12 +509,20 @@ class Emitter {
   }
 
   ifStatement(s) {
+    let nested = 0;
     s.clauses.forEach((clause, i) => {
       if (clause.type === "ElseClause") {
         this.out("else {");
       } else {
-        const c = this.cond(clause.condition) || "0";
-        this.out(`${i === 0 ? "if" : "else if"} (${c}) {`);
+        const [c, before] = this.capture(() => this.cond(clause.condition) || "0", i > 0);
+        if (before.length) {
+          // The condition needs statements first: no C `else if` for that.
+          this.out("else {");
+          this.lines.push(...before);
+          this.depth++;
+          nested++;
+        }
+        this.out(`${i === 0 || before.length ? "if" : "else if"} (${c}) {`);
       }
       this.depth++;
       this.scopes.push(new Map());
@@ -438,11 +531,19 @@ class Emitter {
       this.depth--;
       this.out("}");
     });
+    while (nested--) {
+      this.depth--;
+      this.out("}");
+    }
   }
 
   whileStatement(s) {
-    const c = this.cond(s.condition) || "0";
-    this.out(`while (${c}) {`);
+    const [c, before] = this.capture(() => this.cond(s.condition) || "0");
+    if (before.length) {
+      this.out("while (1) {");
+      this.lines.push(...before);
+      this.out(`  if (!(${c})) break;`);
+    } else this.out(`while (${c}) {`);
     this.depth++;
     this.scopes.push(new Map());
     this.statements(s.body);
@@ -466,8 +567,7 @@ class Emitter {
   }
 
   forNumeric(s) {
-    const start = this.expr(s.start);
-    const limit = this.expr(s.end);
+    const [start, limit] = this.exprs([s.start, s.end]);
     for (const [e, r] of [[s.start, start], [s.end, limit]]) {
       if (r.type && r.type !== "int") this.error(e, "for bounds must be integers");
     }
@@ -520,6 +620,41 @@ class Emitter {
   }
 
   // -- expressions --------------------------------------------------------
+  // Evaluating an expression may emit statements (an expanded local function
+  // call) ahead of the statement that uses the value.
+
+  // Run fn, returning its result and the lines it emitted (one level deeper),
+  // taken out of the output. With on = false the lines stay where they are.
+  capture(fn, on = true) {
+    if (!on) return [fn(), []];
+    const mark = this.lines.length;
+    this.depth++;
+    const r = fn();
+    this.depth--;
+    return [r, this.lines.splice(mark)];
+  }
+
+  // Expressions evaluated left to right, even when a later one emits statements.
+  exprs(nodes, keep = /^-?\d+$/) {
+    const done = [];
+    for (const n of nodes) {
+      const mark = this.lines.length;
+      const r = this.expr(n);
+      if (this.lines.length > mark) {
+        const spill = [];
+        done.forEach((v, i) => {
+          if (!SCALAR.has(v.type) || keep.test(v.code) || /^_t\w+$/.test(v.code)) return;
+          const tmp = this.temp();
+          spill.push("  ".repeat(this.depth) + `${tmp} = ${v.code};`);
+          done[i] = { ...v, code: tmp };
+        });
+        this.lines.splice(mark, 0, ...spill);
+      }
+      done.push(r);
+    }
+    return done;
+  }
+
   // Each returns { code, type } ; type null means an error was reported.
 
   expr(e) {
@@ -648,8 +783,8 @@ class Emitter {
   }
 
   binary(e) {
-    const l = this.expr(e.left);
-    const r = this.expr(e.right);
+    // Like Lua, a plain local on the left is read when the operator runs.
+    const [l, r] = this.exprs([e.left, e.right], /^-?\w+$/);
     if (!l.type || !r.type) return bad();
     const op = e.operator;
     const numeric = (t) => t === "int" || t === "fix";
@@ -737,9 +872,19 @@ class Emitter {
 
   logical(e) {
     const l = this.expr(e.left);
-    const r = this.expr(e.right);
+    const [r, before] = this.capture(() => this.expr(e.right));
     if (!l.type || !r.type) return bad();
     if (!this.need(e.left, l, "bool") || !this.need(e.right, r, "bool")) return bad();
+    if (before.length) {
+      // Short circuit: the right side's statements only run when needed.
+      const t = this.temp();
+      this.out(`${t} = ${l.code};`);
+      this.out(`if (${e.operator === "and" ? "" : "!"}${t}) {`);
+      this.lines.push(...before);
+      this.out(`  ${t} = ${r.code};`);
+      this.out("}");
+      return { code: t, type: "bool" };
+    }
     return { code: `(${l.code} ${e.operator === "and" ? "&&" : "||"} ${r.code})`, type: "bool" };
   }
 
@@ -764,17 +909,18 @@ class Emitter {
 
   // -- calls --------------------------------------------------------------
 
-  callLocal(e, fn) {
+  callLocal(e, fn, discard) {
     if (!fn.done && fn.ret === undefined) {
       this.error(e, `recursive call to '${fn.name}' before its return type is known (put a return first)`);
       return null;
     }
-    if (e.arguments.length !== fn.params.length) {
-      this.error(e, `${fn.name} takes ${fn.params.length} argument(s), got ${e.arguments.length}`);
+    if (e.arguments.length !== fn.arity) {
+      this.error(e, `${fn.name} takes ${fn.arity} argument(s), got ${e.arguments.length}`);
       return null;
     }
+    const vals = this.exprs(e.arguments);
     const args = e.arguments.map((a, i) => {
-      const r = this.expr(a);
+      const r = vals[i];
       if (r.type && r.type !== "int") {
         this.error(a, `${fn.name} argument ${i + 1} must be int, got ${r.type}`);
         return null;
@@ -782,6 +928,7 @@ class Emitter {
       return r.type ? r.code : null;
     });
     if (args.some((a) => a === null)) return null;
+    if (fn.inline) return this.inlineCall(e, fn, args, discard);
     return { code: `${fn.cname}(${args.join(", ")})`, type: fn.ret || "void", name: fn.name };
   }
 
@@ -794,14 +941,15 @@ class Emitter {
     return null;
   }
 
-  call(e) {
+  // discard: the value is not used (call statement).
+  call(e, discard = false) {
     if (e.type !== "CallExpression") {
       this.error(e, "string/table calls are not supported");
       return null;
     }
     const name = this.qualifiedName(e.base);
     const local = e.base.type === "Identifier" ? this.lookup(name) : null;
-    if (local && local.fn) return this.callLocal(e, local.fn);
+    if (local && local.fn) return this.callLocal(e, local.fn, discard);
     const binding = name && this.bindings[name];
     if (!binding) {
       this.error(e, `unknown function '${name || "?"}' (no binding)`);
@@ -816,7 +964,7 @@ class Emitter {
       return null;
     }
     // "num" parameters take int or fixed point; mixed ints widen to fixed point.
-    const vals = e.arguments.map((a) => this.expr(a));
+    const vals = this.exprs(e.arguments);
     const anyFix = vals.some((v, i) => binding.params[i] === "num" && v.type === "fix");
     const args = vals.map((r, i) => {
       const want = binding.params[i];
